@@ -26,16 +26,33 @@ type NewProfile struct {
 }
 
 // HomeForm spells root with a leading "~" when it is home or lies below it, so
-// the config stays valid when the home directory moves.
+// the config stays valid when the home directory moves. It never changes what
+// the path means: the "~/..." spelling is used only when expanding it gives
+// root back, otherwise root is returned as is. That covers a home that is a
+// filesystem root ("/" or "C:\"), where the separator is already there.
 func HomeForm(root, home string) string {
 	root, home = filepath.Clean(root), filepath.Clean(home)
-	if !fsutil.Within(root, home) {
-		return root
-	}
 	if fsutil.EqualPath(root, home) {
 		return "~"
 	}
-	return "~/" + filepath.ToSlash(root[len(home)+1:])
+	prefix := homePrefix(home, filepath.Separator)
+	if len(root) <= len(prefix) || !fsutil.EqualPath(root[:len(prefix)], prefix) {
+		return root
+	}
+	short := "~/" + filepath.ToSlash(root[len(prefix):])
+	if !fsutil.EqualPath(expand(short, home), root) {
+		return root
+	}
+	return short
+}
+
+// homePrefix is what a path must start with to lie below home: home followed
+// by one separator, unless home already ends with one (a filesystem root).
+func homePrefix(home string, sep byte) string {
+	if home != "" && home[len(home)-1] == sep {
+		return home
+	}
+	return home + string(sep)
 }
 
 // ExpandHome replaces a leading "~" in p with home, like the loader does.
