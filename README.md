@@ -59,7 +59,16 @@ scoop bucket add diegoazh https://github.com/diegoazh/scoop-bucket
 scoop install kunshi
 ```
 
-Or download an archive, `.deb` or `.rpm` from [GitHub Releases](https://github.com/diegoazh/kunshi/releases) (each release lists a `checksums.txt`). With Go:
+Debian, Ubuntu (`.deb`) and Fedora, RHEL, openSUSE (`.rpm`): download the package for your architecture from [GitHub Releases](https://github.com/diegoazh/kunshi/releases), then:
+
+```sh
+sudo dpkg -i kunshi_<version>_linux_<arch>.deb
+sudo rpm -i kunshi_<version>_linux_<arch>.rpm
+```
+
+Other systems: download the `.tar.gz` or `.zip` archive from Releases (each release lists a `checksums.txt`).
+
+With Go:
 
 ```sh
 go install github.com/diegoazh/kunshi/cmd/kunshi@latest
