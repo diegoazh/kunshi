@@ -1037,3 +1037,26 @@ func TestAReProposedNameFollowsTheLinkNotItsRealDirectory(t *testing.T) {
 		t.Errorf("root=%q; want the real directory %q", got, want)
 	}
 }
+
+// A config read before the lock can hold the file open while the run that has
+// the lock renames over it (Windows refuses that rename), so `profile add`
+// reads the config only after taking the lock. With the lock held by another
+// run, a missing or unreadable config must not be reported: the lock is.
+func TestProfileAddReadsTheConfigOnlyUnderTheLock(t *testing.T) {
+	x := newFx(t)
+	lock, err := runlock.Acquire(x.dir + "/state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	garbage := filepath.Join(x.dir, "garbage.yaml")
+	if err := os.WriteFile(garbage, []byte("profiles: [oops"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, cfg := range map[string]string{"missing": x.newCfg(), "garbage": garbage} {
+		code, _, errOut := x.run("profile", "add", "a", "--root", x.home+"/r", "--config", cfg)
+		if code != ExitError || !strings.Contains(errOut, "another kunshi run holds") {
+			t.Errorf("%s: code=%d err=%q", name, code, errOut)
+		}
+	}
+}

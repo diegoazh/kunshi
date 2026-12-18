@@ -245,14 +245,16 @@ func runAdd(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "profile add: --root PATH is required")
 		return ExitError
 	}
-	if _, ok := loadForEdit(rt, cfgPath, stderr, "profile add"); !ok {
-		return ExitError
-	}
+	// The config is read only under the lock (inside AddProfiles): a read
+	// before it could hold the file open while another add renames over it.
 	np := config.NewProfile{Name: pos[0], Agent: agent, Root: root, Default: def}
 	nps := []config.NewProfile{np}
 	added, err := lockedAdd(rt, cfgPath, nps)
 	if err != nil {
 		fmt.Fprintf(stderr, "profile add: %v\n", err)
+		if errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintln(stderr, "run `kunshi init` to create it")
+		}
 		return ExitError
 	}
 	report(rt, added, "added", stdout)
