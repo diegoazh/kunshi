@@ -399,6 +399,12 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 	}
 	if !s.dryRun {
 		record(res)
+		// Pruning follows the record, so the backup it names is the one this
+		// sync just took. Only a clean result prunes: a failure keeps every
+		// backup, and a needs_review means something is still undecided.
+		if res.Status == StatusOK && p.AutoPrune() {
+			s.autoPrune(p, &res)
+		}
 	}
 	return res
 }
