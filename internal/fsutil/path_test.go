@@ -77,3 +77,9 @@ func TestSamePathThroughASymlinkAndForMissingPaths(t *testing.T) {
 		t.Error("the same missing path, spelled differently, is the same path")
 	}
 }
+
+func TestLinkedRootErrorWording(t *testing.T) {
+	if got := LinkedRootError("/r", "symlink").Error(); got != "profile root /r is a symlink; configure the real directory" {
+		t.Errorf("got %q", got)
+	}
+}
