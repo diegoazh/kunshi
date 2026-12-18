@@ -3,6 +3,11 @@
 These are the commands of kunshi, which runs the Gentle AI™ CLI for you.
 
 ```
+kunshi init [--gentle-ai PATH] [--yes] [--config PATH]
+kunshi profile discover [--yes] [--config PATH]
+kunshi profile add NAME --root PATH [--agent AGENT] [--default] [--config PATH]
+kunshi profile list [--config PATH]
+kunshi profile remove NAME [--config PATH]
 kunshi sync [--profile NAME ...] [--dry-run] [--config PATH]
 kunshi status [--profile NAME ...] [--config PATH]
 kunshi restore --profile NAME --backup ID [--config PATH]
@@ -13,6 +18,8 @@ kunshi help
 
 `kunshi version` prints `kunshi <version>` and exits 0; it needs no config file. The version is the module version of a `go install ...@vX.Y.Z` build, or `devel (<short commit>)` with `-dirty` added for a modified tree; release builds can set it with `-ldflags "-X github.com/diegoazh/kunshi/internal/cli.Version=X.Y.Z"`. `kunshi help` prints the usage; add `-h` to a command to list its options.
 
+A config with no profiles is valid, but `sync` and `status` refuse it with "no profiles configured; add one with `kunshi profile discover` or `kunshi profile add`".
+
 `--profile` can be repeated for `sync` and `status`. `restore` and `accept` need exactly one. `--config` defaults to `~/.config/kunshi/config.yaml`.
 
 ## Exit codes
@@ -22,6 +29,69 @@ kunshi help
 | 0 | ok |
 | 1 | error: a profile failed (it was restored from its backup), bad usage or bad config |
 | 2 | needs_review: `sync` or `accept` found something undecided; `status` found drift, or the last sync of a profile failed or never finished. A failure in any profile wins over 2. |
+
+## init
+
+```sh
+kunshi init [--gentle-ai PATH] [--yes]
+```
+
+Creates the config file. It fails if the file already exists and never overwrites it; to add installs to an existing config, use [`profile discover`](#profile-discover).
+
+- **gentle_ai** is the `--gentle-ai` value, else `gentle-ai` found in your `PATH`, stored as an absolute path. If neither exists, `init` stops and asks for `--gentle-ai`.
+- **Installs** are found with the rules under [profile discover](#profile-discover). For each new one `init` asks `Add <root> (<agent>) as <name>? [Y/n]` and then `Name [<name>]:`; Enter keeps the proposed name, and an invalid or taken name is asked again. `--yes` accepts every install with the proposed names. With no terminal and no `--yes`, `init` prints what it found and exits 1 without writing anything.
+- A config with no profiles is valid: `init` writes one when nothing is found or you decline everything.
+- The directory and the file are created private to your user (the file names a program that kunshi runs) and start with a comment that points to the [configuration](/configuration) page.
+
+It ends by suggesting `kunshi sync --dry-run` to preview.
+
+## profile discover
+
+```sh
+kunshi profile discover [--yes]
+```
+
+Needs the config (without one it points you to `kunshi init`). Lists the installs it found, marks those whose root is already configured, and offers to add only the new ones, with the same questions and `--yes` as `init`. Nothing is written without confirmation.
+
+An install is a directory that exists, holds at least one file or folder typical of that agent, and whose name does not look like a backup copy (`.bak`, `.old`, `.orig`, `-backup`, `-bak`, `legacy`, a trailing `~`). Where it looks:
+
+| Agent | Candidates |
+| --- | --- |
+| `claude-code` | `~/.claude`, `~/.claude-*`, and `CLAUDE_CONFIG_DIR` when it is set to an absolute path |
+| `codex` | `~/.codex`, `~/.codex-*`, and `CODEX_HOME` when absolute |
+| `opencode` | `~/.config/opencode`, `~/.config/opencode-*`, and the same under `XDG_CONFIG_HOME` when it is absolute |
+
+Typical files and folders (any one is enough): Claude Code `CLAUDE.md`, `settings.json`, `.claude.json`, `output-styles`, `projects`, `plugins`, `sessions`; Codex `config.toml`, `AGENTS.md`, `hooks.json`, `auth.json`, `sessions`, `gentle-ai`; OpenCode `opencode.json`, `opencode.jsonc`, `tui.json`, `AGENTS.md`, `.gentle-ai-default-agent.json`, `commands`, `plugins`, `skills`. kunshi only checks that they exist; it never reads their content.
+
+The proposed name is the folder name without its leading dot (`~/.claude-work` becomes `claude-work`), reduced to the characters a name allows and suffixed `-2`, `-3`, ... when it is taken. The agent's standard root (`~/.claude`, `~/.codex`, `~/.config/opencode`) is proposed as that agent's `default` profile, unless the agent already has one.
+
+## profile add
+
+```sh
+kunshi profile add NAME --root PATH [--agent AGENT] [--default]
+```
+
+Adds one profile to the config. `--agent` is `claude-code` (the default), `codex` or `opencode`. The usual config rules apply (name characters, no duplicate name, one `default` per agent, absolute root after `~` expansion), plus two at add time: the root must not be used by another profile, and a `--default` profile must use the agent's standard root, as `sync` requires. A root under your home is written as `~/...`.
+
+If the root folder does not exist yet, a warning goes to stderr and the profile is added anyway.
+
+## profile list
+
+```sh
+kunshi profile list
+```
+
+Prints the columns NAME, AGENT, ROOT and DEFAULT. With no profiles it suggests `kunshi profile discover` or `kunshi profile add`.
+
+## profile remove
+
+```sh
+kunshi profile remove NAME
+```
+
+Removes the profile from the config and nothing else: not its folder, not the state directory, not its backups (they stay in the state directory). Removing the last profile is allowed; an unknown name is an error.
+
+All profile commands and `init` edit the file in place: comments and key order are kept (quoting and blank lines may be normalized), the file keeps its mode, the result is validated with the same parser as every other command before an atomic replace, and on any error the file is untouched.
 
 ## sync
 

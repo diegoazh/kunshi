@@ -84,7 +84,16 @@ go build -trimpath -o ~/.local/bin/kunshi ./cmd/kunshi
 
 ## Quick start
 
-Save as `~/.config/kunshi/config.yaml` (or pass `--config PATH`):
+```sh
+kunshi init            # create the config; asks before adding each install it finds
+kunshi sync --dry-run  # preview what a sync would change
+kunshi sync            # update every profile
+kunshi status          # last sync, drift, backups
+```
+
+`kunshi init` finds `gentle-ai` in your `PATH` (or takes `--gentle-ai PATH`), looks for installs such as `~/.claude`, `~/.claude-work`, `~/.codex*` and `~/.config/opencode*`, and asks before adding each one. It never overwrites an existing config. Later, `kunshi profile discover` offers the installs you have not added yet.
+
+Prefer to write the config yourself? Save this as `~/.config/kunshi/config.yaml` (or pass `--config PATH`):
 
 ```yaml
 gentle_ai: /usr/local/bin/gentle-ai
@@ -95,24 +104,7 @@ profiles:
   - {name: oc-work, agent: opencode, root: ~/.config/opencode-work}
 ```
 
-```sh
-kunshi sync            # update every profile
-kunshi status          # last sync, drift, backups
-```
-
-`gentle_ai` is an executed program: point it only at a binary you trust and keep the config file writable by you alone.
-
-## Coming next (work in progress)
-
-Profile commands, so you no longer write the config by hand:
-
-- `kunshi init`: creates the config. It finds `gentle-ai`, detects your installs (`~/.claude`, `~/.claude-work`, `~/.codex*`, `~/.config/opencode*`) and asks before adding each one.
-- `kunshi profile discover`: looks for new installs later and offers to add them.
-- `kunshi profile add NAME --agent AGENT --root PATH [--default]`: adds a profile by hand.
-- `kunshi profile list`: shows the configured profiles.
-- `kunshi profile remove NAME`: removes a profile from the config. Its folder and backups stay.
-
-Until then, write the config by hand as shown above.
+`gentle_ai` is an executed program: point it only at a binary you trust and keep the config file writable by you alone. `kunshi init` creates the file private to your user.
 
 ## Configuration
 
@@ -122,6 +114,11 @@ Unknown keys are an error. Ready-to-copy files are in [`examples/`](examples/): 
 
 | Command | What it does |
 | --- | --- |
+| `init [--gentle-ai PATH] [--yes] [--config PATH]` | Create the config: find gentle-ai and your installs, ask before adding each. Never overwrites. |
+| `profile discover [--yes] [--config PATH]` | Find installs not configured yet and offer to add them. |
+| `profile add NAME --root PATH [--agent AGENT] [--default] [--config PATH]` | Add one profile by hand. |
+| `profile list [--config PATH]` | Show the configured profiles. |
+| `profile remove NAME [--config PATH]` | Take a profile out of the config. Its folder, the state directory and backups are not touched. |
 | `sync [--profile NAME ...] [--dry-run] [--config PATH]` | Run gentle-ai for each profile, then its post-rules. `--dry-run` previews. |
 | `status [--profile NAME ...] [--config PATH]` | Last sync, post-rule drift and available backups. Never writes. |
 | `restore --profile NAME --backup ID [--config PATH]` | Put back the files of a backup, hashes verified first. |
