@@ -10,6 +10,31 @@
 
 ## Install
 
+### Homebrew (macOS, Linux)
+
+```sh
+brew install diegoazh/tap/kunshi
+```
+
+### Scoop (Windows)
+
+```sh
+scoop bucket add diegoazh https://github.com/diegoazh/scoop-bucket
+scoop install kunshi
+```
+
+### Packages and archives
+
+Download from [GitHub Releases](https://github.com/diegoazh/kunshi/releases) and check the file against `checksums.txt`:
+
+- `.deb` (Debian, Ubuntu): `sudo dpkg -i kunshi_<version>_linux_<arch>.deb`
+- `.rpm` (Fedora, RHEL, openSUSE): `sudo rpm -i kunshi_<version>_linux_<arch>.rpm`
+- `.tar.gz` (macOS, Linux) or `.zip` (Windows): unpack and put `kunshi` on your `PATH`.
+
+The release binaries are not code-signed. The Homebrew package clears the macOS quarantine flag for you; for a downloaded archive on macOS, run `xattr -d com.apple.quarantine kunshi` once.
+
+### With Go
+
 ```sh
 go install github.com/diegoazh/kunshi/cmd/kunshi@latest
 ```
@@ -45,7 +70,16 @@ kunshi restore --profile NAME --backup ID
 
 A backup is taken before a sync that changes something, so it holds the files as they were before that sync. See [Backups and restore](/backups-and-restore).
 
-**2. Remove the binary.** Delete the file you installed (`$(go env GOPATH)/bin/kunshi`, or the path you built to).
+**2. Remove the binary.** Use the tool you installed with:
+
+```sh
+brew uninstall kunshi          # Homebrew
+scoop uninstall kunshi         # Scoop
+sudo apt remove kunshi         # .deb
+sudo rpm -e kunshi             # .rpm
+```
+
+Otherwise delete the file you installed (`$(go env GOPATH)/bin/kunshi`, the unpacked archive, or the path you built to).
 
 **3. Remove its own data.**
 

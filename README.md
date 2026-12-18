@@ -46,6 +46,21 @@ People who use gentle-ai and keep more than one installation of the same agent, 
 
 ## Install
 
+Homebrew (macOS, Linux):
+
+```sh
+brew install diegoazh/tap/kunshi
+```
+
+Scoop (Windows):
+
+```sh
+scoop bucket add diegoazh https://github.com/diegoazh/scoop-bucket
+scoop install kunshi
+```
+
+Or download an archive, `.deb` or `.rpm` from [GitHub Releases](https://github.com/diegoazh/kunshi/releases) (each release lists a `checksums.txt`). With Go:
+
 ```sh
 go install github.com/diegoazh/kunshi/cmd/kunshi@latest
 ```
