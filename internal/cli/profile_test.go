@@ -13,6 +13,7 @@ import (
 
 	"github.com/diegoazh/kunshi/internal/config"
 	"github.com/diegoazh/kunshi/internal/fakega"
+	"github.com/diegoazh/kunshi/internal/fsutil"
 	"github.com/diegoazh/kunshi/internal/runlock"
 	"github.com/diegoazh/kunshi/internal/testutil"
 )
@@ -1003,5 +1004,36 @@ func TestTheLockIsNotHeldWhileTheUserIsAsked(t *testing.T) {
 				t.Errorf("%v: a sync could not run while the user was asked: %v", args, err)
 			}
 		}
+	}
+}
+
+func TestAReProposedNameFollowsTheLinkNotItsRealDirectory(t *testing.T) {
+	x := newFx(t)
+	x.install(".claude-play", "settings.json")
+	store := filepath.Join(x.dir, "store")
+	if err := os.MkdirAll(store, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(store, "settings.json"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testutil.DirLink(t, store, filepath.Join(x.home, ".claude-work"))
+	x.tty = true
+	x.stdin = "y\nclaude-work\ny\n\n" // play takes the name proposed for the link
+	code, out, errOut := x.run("profile", "discover", "--config", x.cfg)
+	if code != ExitOK {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	has(t, "stdout", out, " as claude-work-2? [Y/n]")
+	c := x.load(x.cfg)
+	if !eq(names(c), "personal", "claude-work", "claude-work-2") {
+		t.Fatalf("profiles=%v", names(c))
+	}
+	real, err := fsutil.Canonical(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := c.Profiles[2].Root, real; !fsutil.SamePath(got, want) {
+		t.Errorf("root=%q; want the real directory %q", got, want)
 	}
 }

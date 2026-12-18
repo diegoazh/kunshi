@@ -389,7 +389,7 @@ func choose(rt Runtime, found []discover.Found, notes []string, yes bool, hint s
 	for _, f := range fresh {
 		name := f.Name
 		if slices.Contains(taken, name) { // the user took the proposed name for an earlier install
-			name = discover.ProposeName(f.Root, f.Agent, taken)
+			name = discover.ProposeName(f.Path, f.Agent, taken)
 		}
 		add, err := askYesNo(in, stdout, fmt.Sprintf("Add %s (%s) as %s? [Y/n] ", config.HomeForm(f.Root, rt.Env.Home), f.Agent, name))
 		if err != nil {

@@ -22,6 +22,10 @@ type Found struct {
 	// Root is the install's directory as spelled by the driver's candidates,
 	// except that the agent's standard root always has the driver's spelling.
 	Root string
+	// Path is the candidate as the driver spelled it. It is the link itself
+	// when Root is the directory a link resolves to; the proposed name comes
+	// from it, and so must any later proposal (ProposeName(Path, ...)).
+	Path string
 	// Name is the proposed profile name: valid, and free among the configured
 	// profiles and the earlier proposals.
 	Name string
@@ -92,7 +96,7 @@ func Find(home string, getenv func(string) string, existing []config.Profile) (f
 			if isStd {
 				root = std
 			}
-			f := Found{Agent: drv.ID(), Root: root}
+			f := Found{Agent: drv.ID(), Root: root, Path: path}
 			for _, p := range existing {
 				if fsutil.SamePath(p.Root, root) {
 					f.ConfiguredAs = p.Name
