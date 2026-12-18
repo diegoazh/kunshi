@@ -1,11 +1,7 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/public/brand/logo-dark.svg">
-    <img src="docs/public/brand/logo-light.svg" alt="kunshi" width="320">
-  </picture>
-</p>
-
-# kunshi
+<h1 align="center">
+  <img src="docs/public/brand/logo-light.svg#gh-light-mode-only" alt="kunshi" width="320">
+  <img src="docs/public/brand/logo-dark.svg#gh-dark-mode-only" alt="kunshi" width="320">
+</h1>
 
 **Run gentle-ai in every profile.**
 
