@@ -88,3 +88,24 @@ func TestRenameMovesAndReportsFailure(t *testing.T) {
 		t.Errorf("err=%v", err)
 	}
 }
+
+func TestWriteFileAtomicRenamesThroughTheRetryingRename(t *testing.T) {
+	var from, to []string
+	old := osRename
+	osRename = func(oldpath, newpath string) error {
+		from, to = append(from, oldpath), append(to, newpath)
+		return old(oldpath, newpath)
+	}
+	defer func() { osRename = old }()
+
+	path := filepath.Join(t.TempDir(), "file")
+	if err := WriteFileAtomic(path, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if len(to) != 1 || to[0] != path {
+		t.Fatalf("renames to %q, want exactly one to %q: WriteFileAtomic must go through Rename", to, path)
+	}
+	if filepath.Dir(from[0]) != filepath.Dir(path) {
+		t.Errorf("renamed from %q, not a temp file beside %q", from[0], path)
+	}
+}

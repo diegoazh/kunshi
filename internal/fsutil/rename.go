@@ -31,12 +31,16 @@ func transientRename(err error) bool {
 		(errors.Is(err, errAccessDenied) || errors.Is(err, errSharingViolation))
 }
 
+// osRename is the rename Rename retries; tests swap it to see which callers
+// go through Rename.
+var osRename = os.Rename
+
 // Rename is os.Rename that, on Windows, waits and tries again (for about a
 // second in all) while the rename is refused because another process has the
 // destination open. Any other error, and any error elsewhere, is returned at
 // once.
 func Rename(oldpath, newpath string) error {
-	return renameRetry(func() error { return os.Rename(oldpath, newpath) }, transientRename, time.Sleep, renameBudget)
+	return renameRetry(func() error { return osRename(oldpath, newpath) }, transientRename, time.Sleep, renameBudget)
 }
 
 // renameRetry calls rename until it succeeds, fails with an error transient
