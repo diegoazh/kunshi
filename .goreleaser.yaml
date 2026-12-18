@@ -36,10 +36,8 @@ changelog:
   sort: asc
   filters:
     exclude:
-      - "^docs:"
-      - "^test:"
-      - "^ci:"
-      - "^chore:"
+      - "^(docs|test|ci|chore|build)(\\([^)]*\\))?!?:"
+      - "^Merge (pull request|branch|remote-tracking branch) "
 
 nfpms:
   - id: kunshi
