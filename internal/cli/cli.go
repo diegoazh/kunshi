@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -28,6 +29,11 @@ const (
 )
 
 const usageBody = `usage:
+  kunshi init [--gentle-ai PATH] [--yes] [--config PATH]
+  kunshi profile discover [--yes] [--config PATH]
+  kunshi profile add NAME --root PATH [--agent AGENT] [--default] [--config PATH]
+  kunshi profile list [--config PATH]
+  kunshi profile remove NAME [--config PATH]
   kunshi sync [--profile NAME ...] [--dry-run] [--config PATH]
   kunshi status [--profile NAME ...] [--config PATH]
   kunshi restore --profile NAME --backup ID [--config PATH]
@@ -38,6 +44,14 @@ const usageBody = `usage:
 add -h to a command to list its options.
 
 commands:
+  init     create the config: find gentle-ai and your agent installs, ask before adding
+           each one. Never overwrites an existing config. --yes accepts every install.
+  profile  manage the profiles in the config; it never touches a profile's folder,
+           the state directory or backups:
+             discover  find installs not configured yet and offer to add them
+             add       add one profile by hand
+             list      show the configured profiles
+             remove    take a profile out of the config
   sync     run stock 'gentle-ai sync --agent <agent>' for each profile (default
            profiles first), then its post-rules. Backs up first; a failing profile is
            restored from its backup and the others continue. --dry-run passes
@@ -66,7 +80,17 @@ func usage() string {
 }
 
 // Runtime is everything Run takes from the machine.
-type Runtime struct{ Env engine.Env }
+type Runtime struct {
+	Env engine.Env
+	// Stdin is where the profile commands read answers from. Nil means there
+	// is no input.
+	Stdin io.Reader
+	// StdinIsTerminal reports whether Stdin is an interactive terminal. Nil
+	// means it is not. The profile commands only ask questions on a terminal.
+	StdinIsTerminal func() bool
+	// LookPath finds a program in PATH; nil means exec.LookPath.
+	LookPath func(name string) (string, error)
+}
 
 // DefaultRuntime reads HOME, the state directory and the environment.
 func DefaultRuntime() (Runtime, error) {
@@ -78,7 +102,12 @@ func DefaultRuntime() (Runtime, error) {
 	if err != nil {
 		return Runtime{}, err
 	}
-	return Runtime{Env: engine.Env{Home: home, StateDir: state, Environ: os.Environ()}}, nil
+	return Runtime{
+		Env:             engine.Env{Home: home, StateDir: state, Environ: os.Environ()},
+		Stdin:           os.Stdin,
+		StdinIsTerminal: func() bool { return isTerminal(os.Stdin) },
+		LookPath:        exec.LookPath,
+	}, nil
 }
 
 // stateDir resolves the state directory. A relative value would move the
@@ -97,6 +126,64 @@ func stateDir(home string, getenv func(string) string) (string, error) {
 		return filepath.Join(x, "kunshi"), nil
 	}
 	return filepath.Join(home, ".local", "state", "kunshi"), nil
+}
+
+// configFlag registers --config, shared by every command that reads the config.
+func configFlag(fs *flag.FlagSet, rt Runtime, dst *string) {
+	fs.StringVar(dst, "config", filepath.Join(rt.Env.Home, ".config", "kunshi", "config.yaml"), "config file `PATH`")
+}
+
+// parseFlags parses rest with fs and returns the positional arguments. With
+// interspersed set, flags may follow the positional arguments (profile add NAME
+// --root PATH); otherwise parsing stops at the first one, as the flag package
+// does. done reports that the command is finished (-h printed, or a flag
+// error) and code is its exit code. A flag set prints nothing itself: its
+// usage is printed here, once.
+func parseFlags(fs *flag.FlagSet, cmd string, rest []string, interspersed bool, stdout, stderr io.Writer) (pos []string, code int, done bool) {
+	fs.SetOutput(io.Discard)
+	for {
+		if err := fs.Parse(rest); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				fs.SetOutput(stdout)
+				fmt.Fprintf(stdout, "usage of %s:\n", cmd)
+				fs.PrintDefaults()
+				return nil, ExitOK, true
+			}
+			fs.SetOutput(stderr)
+			fmt.Fprintf(stderr, "%s: %v\nusage of %s:\n", cmd, err, cmd)
+			fs.PrintDefaults()
+			return nil, ExitError, true
+		}
+		if !interspersed || fs.NArg() == 0 || endedByTerminator(fs, rest) {
+			return append(pos, fs.Args()...), 0, false
+		}
+		pos = append(pos, fs.Arg(0))
+		rest = fs.Args()[1:]
+	}
+}
+
+// endedByTerminator reports whether the Parse of rest stopped because it
+// consumed a "--": from there on everything is positional. A "--" that is the
+// value of a flag (--root --) is not one, so the consumed arguments are
+// walked the way the flag package reads them.
+func endedByTerminator(fs *flag.FlagSet, rest []string) bool {
+	consumed := len(rest) - fs.NArg()
+	for i := 0; i < consumed; i++ {
+		a := rest[i]
+		if a == "--" {
+			return i == consumed-1
+		}
+		name := strings.TrimLeft(a, "-")
+		if strings.Contains(name, "=") {
+			continue
+		}
+		if f := fs.Lookup(name); f != nil {
+			if b, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !b.IsBoolFlag() {
+				i++ // the next argument is this flag's value
+			}
+		}
+	}
+	return false
 }
 
 type multi []string
@@ -133,6 +220,10 @@ func Run(ctx context.Context, args []string, rt Runtime, stdout, stderr io.Write
 		}
 		fmt.Fprintf(stdout, "kunshi %s\n", versionString(Version, readBuildInfo))
 		return ExitOK
+	case "init":
+		return runInit(rt, rest, stdout, stderr)
+	case "profile":
+		return runProfile(rt, rest, stdout, stderr)
 	case "sync", "status", "restore", "accept":
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n\n%s", cmd, usage())
@@ -140,30 +231,21 @@ func Run(ctx context.Context, args []string, rt Runtime, stdout, stderr io.Write
 	}
 
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-	fs.SetOutput(io.Discard) // the flag package would print its own usage; kunshi prints it once below
 	var f cmdFlags
 	fs.Var(&f.profiles, "profile", "profile `NAME` (repeatable for sync and status)")
-	fs.StringVar(&f.config, "config", filepath.Join(rt.Env.Home, ".config", "kunshi", "config.yaml"), "config file `PATH`")
+	configFlag(fs, rt, &f.config)
 	if cmd == "sync" {
 		fs.BoolVar(&f.dryRun, "dry-run", false, "pass --dry-run to gentle-ai and write nothing")
 	}
 	if cmd == "restore" {
 		fs.StringVar(&f.backup, "backup", "", "backup `ID` to restore")
 	}
-	if err := fs.Parse(rest); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			fs.SetOutput(stdout)
-			fmt.Fprintf(stdout, "usage of %s:\n", cmd)
-			fs.PrintDefaults()
-			return ExitOK
-		}
-		fs.SetOutput(stderr)
-		fmt.Fprintf(stderr, "%s: %v\nusage of %s:\n", cmd, err, cmd)
-		fs.PrintDefaults()
-		return ExitError
+	pos, code, done := parseFlags(fs, cmd, rest, false, stdout, stderr)
+	if done {
+		return code
 	}
-	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "%s: unexpected argument %q\n", cmd, fs.Arg(0))
+	if len(pos) > 0 {
+		fmt.Fprintf(stderr, "%s: unexpected argument %q\n", cmd, pos[0])
 		return ExitError
 	}
 	if (cmd == "restore" || cmd == "accept") && len(f.profiles) != 1 {

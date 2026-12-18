@@ -3,7 +3,9 @@ package cli
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -27,6 +29,10 @@ type fx struct {
 	t              *testing.T
 	dir, home, cfg string
 	environ        map[string]string
+	stdin          string    // what the user types
+	stdinReader    io.Reader // when set, stdin comes from here instead
+	tty            bool      // whether stdin is a terminal
+	onPath         string    // what LookPath finds for gentle-ai ("" for nothing)
 }
 
 func newFx(t *testing.T) *fx {
@@ -67,6 +73,17 @@ func (x *fx) run(args ...string) (int, string, string) {
 	rt := Runtime{Env: engine.Env{Home: x.home, StateDir: x.dir + "/state", TempDir: x.dir, Now: func() time.Time { return time.Date(2026, 12, 3, 19, 0, 0, 0, time.UTC) }}}
 	for k, v := range x.environ {
 		rt.Env.Environ = append(rt.Env.Environ, k+"="+v)
+	}
+	rt.Stdin = strings.NewReader(x.stdin)
+	if x.stdinReader != nil {
+		rt.Stdin = x.stdinReader
+	}
+	rt.StdinIsTerminal = func() bool { return x.tty }
+	rt.LookPath = func(name string) (string, error) {
+		if x.onPath == "" {
+			return "", exec.ErrNotFound
+		}
+		return x.onPath, nil
 	}
 	var out, errw bytes.Buffer
 	code := Run(context.Background(), args, rt, &out, &errw)

@@ -89,3 +89,18 @@ func (driver) ParseRules(in agents.RulesInput) (agents.Rules, error) {
 	}
 	return agents.NoRules{}, nil
 }
+
+// Discovery lists ~/.config/opencode and its "-*" siblings, plus the same under
+// an absolute XDG_CONFIG_HOME. Markers are OpenCode's own config files and the
+// files gentle-ai writes there.
+func (driver) Discovery(h string, getenv func(string) string) agents.DiscoverySpec {
+	bases := []string{filepath.Join(h, ".config", "opencode")}
+	if x := agents.AbsEnv(getenv, "XDG_CONFIG_HOME"); x != "" {
+		bases = append(bases, filepath.Join(x, "opencode"))
+	}
+	return agents.DiscoverySpec{
+		Exact:    bases,
+		Siblings: bases,
+		Markers:  []string{"opencode.json", "opencode.jsonc", "tui.json", "AGENTS.md", ".gentle-ai-default-agent.json", "commands", "plugins", "skills"},
+	}
+}

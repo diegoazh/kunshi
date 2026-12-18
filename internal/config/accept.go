@@ -27,6 +27,45 @@ type Acceptance struct {
 // error the file is untouched. The edited document is checked with the real
 // home, as Load does, so a "~/" root stays absolute on every OS.
 func Accept(path, home, profile, alias string, a Acceptance, extra func(postRules *yaml.Node) error) error {
+	return editFile(path, home, func(top *yaml.Node) (bool, error) {
+		prof := findProfile(top, profile)
+		if prof == nil {
+			return false, fmt.Errorf("profile %q not found in %s", profile, path)
+		}
+		if len(a.DropBlocks)+len(a.AcceptedText) == 0 && extra == nil {
+			return false, nil
+		}
+		rules := yamledit.Child(prof, "post_rules", false)
+		if len(a.DropBlocks)+len(a.AcceptedText) > 0 {
+			cm := yamledit.Child(rules, "instruction_file", false)
+			if cm == nil && alias != "" {
+				cm = yamledit.Child(rules, alias, false)
+			}
+			if cm == nil {
+				return false, fmt.Errorf("profile %q has no instruction_file rule", profile)
+			}
+			if len(a.DropBlocks) > 0 {
+				yamledit.AppendUnique(yamledit.Child(cm, "drop_blocks", true), a.DropBlocks)
+			}
+			if len(a.AcceptedText) > 0 {
+				yamledit.AppendUnique(yamledit.Child(cm, "accepted_text", true), a.AcceptedText)
+			}
+		}
+		if extra != nil {
+			if err := extra(rules); err != nil {
+				return false, fmt.Errorf("profile %q: %w", profile, err)
+			}
+		}
+		return true, nil
+	})
+}
+
+// editFile is the shared way to change the user's config in place: it reads
+// path, parses it into a yaml.v3 Node tree (so comments and key order survive),
+// lets mutate edit the top-level mapping and, when mutate reports a change,
+// validates the result with the real home before atomically replacing the
+// file. The file keeps its mode. On any error the file is untouched.
+func editFile(path, home string, mutate func(top *yaml.Node) (changed bool, err error)) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -38,46 +77,30 @@ func Accept(path, home, profile, alias string, a Acceptance, extra func(postRule
 	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
 		return fmt.Errorf("%s: top level is not a mapping", path)
 	}
-	prof := findProfile(doc.Content[0], profile)
-	if prof == nil {
-		return fmt.Errorf("profile %q not found in %s", profile, path)
-	}
-	if len(a.DropBlocks)+len(a.AcceptedText) == 0 && extra == nil {
-		return nil
-	}
-	rules := yamledit.Child(prof, "post_rules", false)
-	if len(a.DropBlocks)+len(a.AcceptedText) > 0 {
-		cm := yamledit.Child(rules, "instruction_file", false)
-		if cm == nil && alias != "" {
-			cm = yamledit.Child(rules, alias, false)
-		}
-		if cm == nil {
-			return fmt.Errorf("profile %q has no instruction_file rule", profile)
-		}
-		if len(a.DropBlocks) > 0 {
-			yamledit.AppendUnique(yamledit.Child(cm, "drop_blocks", true), a.DropBlocks)
-		}
-		if len(a.AcceptedText) > 0 {
-			yamledit.AppendUnique(yamledit.Child(cm, "accepted_text", true), a.AcceptedText)
-		}
-	}
-	if extra != nil {
-		if err := extra(rules); err != nil {
-			return fmt.Errorf("profile %q: %w", profile, err)
-		}
-	}
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := errors.Join(enc.Encode(&doc), enc.Close()); err != nil {
+	changed, err := mutate(doc.Content[0])
+	if err != nil || !changed {
 		return err
 	}
-	if _, err := Parse(buf.Bytes(), home); err != nil {
+	out, err := encode(&doc)
+	if err != nil {
+		return err
+	}
+	if _, err := Parse(out, home); err != nil {
 		return fmt.Errorf("refusing to write an invalid config: %w", err)
 	}
 	// The user's own config, edited on request: a symlinked config keeps its
 	// link and the real file is updated.
-	return fsutil.WriteFileKeepLink(path, buf.Bytes(), 0o600)
+	return fsutil.WriteFileKeepLink(path, out, 0o600)
+}
+
+func encode(doc *yaml.Node) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := errors.Join(enc.Encode(doc), enc.Close()); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 func findProfile(root *yaml.Node, name string) *yaml.Node {

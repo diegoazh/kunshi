@@ -4,13 +4,15 @@ kunshi is configured with one YAML file that names your Gentle AI™ binary and 
 
 File: `~/.config/kunshi/config.yaml`, or any path with `--config PATH`. A leading `~` is expanded. **Unknown keys are an error.** Annotated examples: [minimal.yaml](https://github.com/diegoazh/kunshi/blob/HEAD/examples/minimal.yaml), [multi-agent.yaml](https://github.com/diegoazh/kunshi/blob/HEAD/examples/multi-agent.yaml), [config.yaml](https://github.com/diegoazh/kunshi/blob/HEAD/examples/config.yaml), and the review template [native-review.md](https://github.com/diegoazh/kunshi/blob/HEAD/examples/templates/native-review.md).
 
+You do not have to write it by hand: [`kunshi init`](/commands#init) creates it and [`kunshi profile add`, `discover`, `list` and `remove`](/commands#profile-discover) manage the profiles. They keep your comments and key order. The file `init` creates starts with a comment that points to this page and is private to your user.
+
 ## Top-level keys
 
 | Key | Meaning |
 | --- | --- |
 | `gentle_ai` | Absolute path of the stock gentle-ai binary. **It is an executed program**: every sync runs it with your user's rights. Keep the config file writable by you alone. |
 | `mcp_plugin_map` | Claude Code only. MCP server name to plugin id, used by the duplicate guard. |
-| `profiles` | The list of profiles. |
+| `profiles` | The list of profiles. It may be empty (`profiles: []`); `sync` and `status` then say there is nothing to run. |
 
 ## Profile keys
 
@@ -21,6 +23,8 @@ File: `~/.config/kunshi/config.yaml`, or any path with `--config PATH`. A leadin
 | `root` | Config root of the installation, for example `~/.claude-work`. |
 | `default` | At most one per agent. Its root must be the agent's default root (see below). A default profile runs with your real `HOME`. |
 | `post_rules` | Optional rules applied after gentle-ai ran. |
+
+`kunshi profile add` also refuses a root that another profile already uses. Roots under your home are written as `~/...`.
 
 Default roots: Claude Code `~/.claude`, Codex `~/.codex`, OpenCode `~/.config/opencode`.
 

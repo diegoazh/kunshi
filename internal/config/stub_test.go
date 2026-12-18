@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/diegoazh/kunshi/internal/agents"
@@ -18,6 +19,9 @@ type stub struct {
 func (s stub) ID() string               { return s.id }
 func (s stub) InstructionAlias() string { return s.alias }
 func (s stub) GlobalKeys() []string     { return s.globals }
+
+// DefaultRoot is <home>/.<id>, like the real drivers' ~/.claude.
+func (s stub) DefaultRoot(home string) string { return filepath.Join(home, "."+s.id) }
 
 // ParseRules accepts the post_rules key "stubrule" and the global key "stubglobal".
 func (s stub) ParseRules(in agents.RulesInput) (agents.Rules, error) {

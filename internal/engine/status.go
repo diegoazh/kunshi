@@ -23,6 +23,9 @@ type ProfileStatus struct {
 // Status reports, per profile, the last sync, drift from the configured
 // post-rules and the available backups. It never writes.
 func Status(env Env, cfg *config.Config, names []string) ([]ProfileStatus, error) {
+	if len(cfg.Profiles) == 0 {
+		return nil, config.ErrNoProfiles
+	}
 	profiles, err := selected(cfg, names)
 	if err != nil {
 		return nil, err

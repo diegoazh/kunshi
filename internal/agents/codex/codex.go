@@ -76,3 +76,19 @@ func (driver) ParseRules(in agents.RulesInput) (agents.Rules, error) {
 	}
 	return agents.NoRules{}, nil
 }
+
+// Discovery lists ~/.codex, its "-*" siblings and CODEX_HOME. Markers are the
+// files and folders Codex and gentle-ai create in a root (config.toml,
+// AGENTS.md, hooks.json, gentle-ai) plus Codex's own auth.json and sessions.
+func (driver) Discovery(h string, getenv func(string) string) agents.DiscoverySpec {
+	std := filepath.Join(h, ".codex")
+	exact := []string{std}
+	if v := agents.AbsEnv(getenv, "CODEX_HOME"); v != "" {
+		exact = append(exact, v)
+	}
+	return agents.DiscoverySpec{
+		Exact:    exact,
+		Siblings: []string{std},
+		Markers:  []string{"config.toml", "AGENTS.md", "hooks.json", "auth.json", "sessions", "gentle-ai"},
+	}
+}

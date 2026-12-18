@@ -2,7 +2,17 @@
 
 You need kunshi [installed](/install) and a Gentle AI™ (`gentle-ai`) binary.
 
-## 1. Write a config
+## 1. Create the config
+
+```sh
+kunshi init
+```
+
+`init` finds `gentle-ai` in your `PATH` (or use `--gentle-ai PATH`), looks for installs such as `~/.claude`, `~/.claude-work`, `~/.codex*` and `~/.config/opencode*`, and asks before adding each one: `Add ~/.claude-work (claude-code) as claude-work? [Y/n]`, then the name to use (Enter keeps the proposal). `--yes` accepts everything it found. It never overwrites an existing config, and it creates the file private to your user. See [Commands](/commands#init).
+
+Installed another agent or profile later? Run `kunshi profile discover`. To add one by hand: `kunshi profile add NAME --root PATH [--agent AGENT] [--default]`. `kunshi profile list` shows what is configured.
+
+### Or write it by hand
 
 Save this as `~/.config/kunshi/config.yaml` (or pass `--config PATH` to every command). Keep the entries for the agents you use.
 
@@ -28,16 +38,14 @@ More examples in the repository: [minimal.yaml](https://github.com/diegoazh/kuns
 `gentle_ai` points at an executed program. Use only a binary you trust and keep the config file writable by you alone.
 :::
 
-## 2. Sync each extra profile once, then dry-run
-
-A profile that was never synced has no instruction file yet, so its dry run fails. Sync first, then preview:
+## 2. Preview, then sync
 
 ```sh
-kunshi sync
 kunshi sync --dry-run
+kunshi sync
 ```
 
-`--dry-run` passes gentle-ai's `--dry-run` and takes no backup. It is not a promise that nothing on the machine is written; see [FAQ](/faq).
+`--dry-run` passes gentle-ai's `--dry-run` and takes no backup. It is not a promise that nothing on the machine is written; see [FAQ](/faq). A profile that was never synced may have no instruction file yet, and its dry run then fails: run `kunshi sync` once, then preview again.
 
 ## 3. Read the result
 

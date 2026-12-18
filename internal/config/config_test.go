@@ -72,6 +72,26 @@ func TestOneDefaultPerAgentIsAllowedNoDefaultIsToo(t *testing.T) {
 	}
 }
 
+func TestParseAcceptsAConfigWithoutProfiles(t *testing.T) {
+	for name, y := range map[string]string{
+		"empty list":    "gentle_ai: /x\nprofiles: []\n",
+		"key absent":    "gentle_ai: /x\n",
+		"key left null": "gentle_ai: /x\nprofiles:\n",
+	} {
+		c, err := Parse([]byte(testutil.YAML(y)), home)
+		if err != nil {
+			t.Errorf("%s: a config with zero profiles is valid: %v", name, err)
+			continue
+		}
+		if len(c.Profiles) != 0 {
+			t.Errorf("%s: profiles=%v", name, c.Profiles)
+		}
+	}
+	if _, err := Parse([]byte("profiles: []\n"), home); err == nil || !strings.Contains(err.Error(), "gentle_ai is required") {
+		t.Errorf("gentle_ai stays required without profiles, got %v", err)
+	}
+}
+
 func TestParseRejects(t *testing.T) {
 	sub := func(old, new string) string { return strings.Replace(valid, old, new, 1) }
 	cases := map[string]struct{ yaml, want string }{
@@ -86,7 +106,6 @@ func TestParseRejects(t *testing.T) {
 		"driver rejects value":    {sub("stubrule: x", "stubrule: bad"), "stubrule: bad value"},
 		"unknown top key":         {"bogus: 1\n" + valid, "unknown top-level key(s): bogus"},
 		"unknown profile key":     {sub("name: work", "name: work\n    bogus: 1"), "bogus"},
-		"no profiles":             {testutil.YAML("gentle_ai: /x\nprofiles: []\n"), "no profiles"},
 		"first not in keep":       {sub("first_block: core", "first_block: nope"), "first_block"},
 		"empty keep":              {sub("keep_blocks: [core, other]", "keep_blocks: []"), "keep_blocks is empty"},
 		"keep and drop":           {sub("drop_blocks: [dropme]", "drop_blocks: [core]"), "both keep_blocks and drop_blocks"},
@@ -197,5 +216,13 @@ func TestFirstBlockIsOptional(t *testing.T) {
 	}
 	if c.Profiles[0].PostRules.InstructionFile.FirstBlock != "" {
 		t.Error("an omitted first_block stays empty; the filter uses keep order")
+	}
+}
+
+func TestValidName(t *testing.T) {
+	for n, want := range map[string]bool{"work": true, "a.b_c-d": true, "9x": true, "": false, "-x": false, ".x": false, "a b": false, "a/b": false} {
+		if got := ValidName(n); got != want {
+			t.Errorf("ValidName(%q)=%v", n, got)
+		}
 	}
 }
