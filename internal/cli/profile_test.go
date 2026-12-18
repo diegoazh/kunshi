@@ -935,3 +935,73 @@ func TestInitRefusesAGentleAIPathThatIsNotAnExecutableFile(t *testing.T) {
 
 // ga is the fake gentle-ai newFx installed, as a user would pass it to --gentle-ai.
 func (x *fx) ga() string { return filepath.Join(x.dir, "bin", gaName) }
+
+func TestInteractiveRunsRefuseBeforeAskingWhileAnotherRunHoldsTheLock(t *testing.T) {
+	x := newFx(t)
+	x.install(".claude-work", "settings.json")
+	x.tty, x.stdin = true, "y\n\ny\n\n"
+	lock, err := runlock.Acquire(x.dir + "/state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	before := x.read(x.cfg)
+	fresh := x.newCfg()
+	for name, args := range map[string][]string{
+		"profile discover": {"profile", "discover", "--config", x.cfg},
+		"init":             {"init", "--gentle-ai", x.ga(), "--config", fresh},
+	} {
+		code, out, errOut := x.run(args...)
+		if code != ExitError || !strings.HasPrefix(errOut, name+": ") || !strings.Contains(errOut, "another kunshi run holds") {
+			t.Errorf("%s: code=%d err=%q", name, code, errOut)
+		}
+		if strings.Contains(out, "[Y/n]") || strings.Contains(out, "Name [") {
+			t.Errorf("%s: it asked a question first:\n%s", name, out)
+		}
+	}
+	if x.read(x.cfg) != before {
+		t.Error("the config changed")
+	}
+	if _, err := os.Stat(fresh); !os.IsNotExist(err) {
+		t.Error("init wrote a config while the lock was held")
+	}
+}
+
+// lockProbe is a terminal whose reads try the run lock, as a sync would while
+// the user sits at a prompt.
+type lockProbe struct {
+	r     io.Reader
+	state string
+	errs  []error
+}
+
+func (p *lockProbe) Read(b []byte) (int, error) {
+	l, err := runlock.Acquire(p.state)
+	p.errs = append(p.errs, err)
+	l.Release()
+	return p.r.Read(b)
+}
+
+func TestTheLockIsNotHeldWhileTheUserIsAsked(t *testing.T) {
+	for _, args := range [][]string{{"profile", "discover"}, {"init", "--gentle-ai", ""}} {
+		x := newFx(t)
+		x.install(".claude-work", "settings.json")
+		probe := &lockProbe{r: strings.NewReader("y\n\ny\n\n"), state: x.dir + "/state"}
+		x.tty, x.stdinReader = true, probe
+		cfg := x.cfg
+		if args[0] == "init" {
+			args[2], cfg = x.ga(), x.newCfg()
+		}
+		if code, _, errOut := x.run(append(args, "--config", cfg)...); code != ExitOK {
+			t.Fatalf("%v: code=%d err=%q", args, code, errOut)
+		}
+		if len(probe.errs) == 0 {
+			t.Fatalf("%v: nothing was asked", args)
+		}
+		for _, err := range probe.errs {
+			if err != nil {
+				t.Errorf("%v: a sync could not run while the user was asked: %v", args, err)
+			}
+		}
+	}
+}

@@ -44,6 +44,14 @@ func locked(rt Runtime, fn func() error) error {
 	return fn()
 }
 
+// lockFree fails with the lock's own message when another run holds the run
+// lock. It takes the lock and drops it at once, so nothing is held while the
+// user is asked; the write takes the lock again, and still fails if a run
+// started in between.
+func lockFree(rt Runtime) func() error {
+	return func() error { return locked(rt, func() error { return nil }) }
+}
+
 // lockedAdd adds the profiles under the run lock and returns them as written.
 func lockedAdd(rt Runtime, cfgPath string, nps []config.NewProfile) (added []config.NewProfile, err error) {
 	err = locked(rt, func() (err error) {
@@ -94,7 +102,7 @@ func runInit(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	found, notes := discover.Find(rt.Env.Home, getenvOf(rt.Env.Environ), nil)
-	chosen, err := choose(rt, found, notes, yes, "use --yes to add them all with the proposed names, or run in a terminal to choose", nil, stdout)
+	chosen, err := choose(rt, found, notes, yes, "use --yes to add them all with the proposed names, or run in a terminal to choose", nil, lockFree(rt), stdout)
 	if err != nil {
 		return fail(err)
 	}
@@ -197,7 +205,7 @@ func runDiscover(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 	found, notes := discover.Find(rt.Env.Home, getenvOf(rt.Env.Environ), cfg.Profiles)
-	chosen, err := choose(rt, found, notes, yes, "use --yes to add them all with the proposed names, add one with `kunshi profile add NAME --root PATH`, or run in a terminal to choose", cfg.Profiles, stdout)
+	chosen, err := choose(rt, found, notes, yes, "use --yes to add them all with the proposed names, add one with `kunshi profile add NAME --root PATH`, or run in a terminal to choose", cfg.Profiles, lockFree(rt), stdout)
 	if err != nil {
 		fmt.Fprintf(stderr, "profile discover: %v\n", err)
 		return ExitError
@@ -333,7 +341,11 @@ func report(rt Runtime, nps []config.NewProfile, verb string, stdout io.Writer) 
 // profiles: all of them with --yes, the ones the user confirms on a terminal,
 // and an error (hint says what to do instead) with neither. existing are the
 // configured profiles; their names are taken.
-func choose(rt Runtime, found []discover.Found, notes []string, yes bool, hint string, existing []config.Profile, stdout io.Writer) ([]config.NewProfile, error) {
+//
+// idle is called once, right before the first question, and an error from it
+// ends the command: it checks that no other run holds the lock, so the user is
+// not asked questions whose answers could not be saved.
+func choose(rt Runtime, found []discover.Found, notes []string, yes bool, hint string, existing []config.Profile, idle func() error, stdout io.Writer) ([]config.NewProfile, error) {
 	for _, n := range notes {
 		fmt.Fprintln(stdout, n)
 	}
@@ -369,6 +381,9 @@ func choose(rt Runtime, found []discover.Found, notes []string, yes bool, hint s
 	}
 	if rt.Stdin == nil || rt.StdinIsTerminal == nil || !rt.StdinIsTerminal() {
 		return nil, fmt.Errorf("not a terminal, so nothing was asked and nothing was written: %s", hint)
+	}
+	if err := idle(); err != nil {
+		return nil, err
 	}
 	in := bufio.NewReader(rt.Stdin)
 	for _, f := range fresh {

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,9 +29,10 @@ type fx struct {
 	t              *testing.T
 	dir, home, cfg string
 	environ        map[string]string
-	stdin          string // what the user types
-	tty            bool   // whether stdin is a terminal
-	onPath         string // what LookPath finds for gentle-ai ("" for nothing)
+	stdin          string    // what the user types
+	stdinReader    io.Reader // when set, stdin comes from here instead
+	tty            bool      // whether stdin is a terminal
+	onPath         string    // what LookPath finds for gentle-ai ("" for nothing)
 }
 
 func newFx(t *testing.T) *fx {
@@ -73,6 +75,9 @@ func (x *fx) run(args ...string) (int, string, string) {
 		rt.Env.Environ = append(rt.Env.Environ, k+"="+v)
 	}
 	rt.Stdin = strings.NewReader(x.stdin)
+	if x.stdinReader != nil {
+		rt.Stdin = x.stdinReader
+	}
 	rt.StdinIsTerminal = func() bool { return x.tty }
 	rt.LookPath = func(name string) (string, error) {
 		if x.onPath == "" {
