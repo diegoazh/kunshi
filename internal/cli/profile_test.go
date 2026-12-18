@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -833,5 +835,57 @@ func TestAnEditRefusedByTheLockSucceedsOnceTheLockIsReleased(t *testing.T) {
 	}
 	if got := names(x.load(x.cfg)); !eq(got, "personal", "w") {
 		t.Errorf("profiles=%v", got)
+	}
+}
+
+func TestDoubleDashMakesTheRestPositional(t *testing.T) {
+	x := newFx(t)
+	before := x.read(x.cfg)
+	code, _, errOut := x.run("profile", "add", "--config", x.cfg, "--", "a", "-x")
+	if code != ExitError || !strings.Contains(errOut, `unexpected argument "-x"`) || strings.Contains(errOut, "flag provided but not defined") {
+		t.Errorf("code=%d err=%q", code, errOut)
+	}
+	// A name that looks like a flag reaches the name check instead of the flag parser.
+	code, _, errOut = x.run("profile", "add", "--config", x.cfg, "--root", x.home+"/.claude-w", "--", "-weird")
+	if code != ExitError || strings.Contains(errOut, "flag provided but not defined") || !strings.Contains(errOut, "-weird") {
+		t.Errorf("code=%d err=%q", code, errOut)
+	}
+	if x.read(x.cfg) != before {
+		t.Error("the config changed")
+	}
+}
+
+func TestParseFlagsKeepsFlagsInterspersedAndTellsAValueFromTheTerminator(t *testing.T) {
+	parse := func(inter bool, args ...string) (pos []string, code int, root string) {
+		fs := flag.NewFlagSet("t", flag.ContinueOnError)
+		var yes bool
+		fs.StringVar(&root, "root", "", "")
+		fs.BoolVar(&yes, "yes", false, "")
+		pos, code, _ = parseFlags(fs, "t", args, inter, io.Discard, io.Discard)
+		return pos, code, root
+	}
+	cases := []struct {
+		name  string
+		inter bool
+		args  []string
+		pos   string
+		code  int
+		root  string
+	}{
+		{"flag after name", true, []string{"n", "--root", "P"}, "n", 0, "P"},
+		{"flag before name", true, []string{"--root", "P", "n"}, "n", 0, "P"},
+		{"terminator", true, []string{"--root", "P", "--", "a", "-x"}, "a,-x", 0, "P"},
+		{"terminator after a name", true, []string{"a", "--", "-x"}, "a,-x", 0, ""},
+		{"terminator after a bool flag", true, []string{"--yes", "--", "-x"}, "-x", 0, ""},
+		{"terminator after a flag=value", true, []string{"--root=P", "--", "-x"}, "-x", 0, "P"},
+		{"terminator without interspersing", false, []string{"--", "a", "-x"}, "a,-x", 0, ""},
+		{"a -- value is not a terminator", true, []string{"--root", "--", "a", "-x"}, "", ExitError, "--"},
+		{"a -- value after a -- value", true, []string{"--root", "--", "--root", "--", "a"}, "a", 0, "--"},
+	}
+	for _, c := range cases {
+		pos, code, root := parse(c.inter, c.args...)
+		if strings.Join(pos, ",") != c.pos || code != c.code || root != c.root {
+			t.Errorf("%s: pos=%v code=%d root=%q", c.name, pos, code, root)
+		}
 	}
 }

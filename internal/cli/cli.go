@@ -154,12 +154,36 @@ func parseFlags(fs *flag.FlagSet, cmd string, rest []string, interspersed bool, 
 			fs.PrintDefaults()
 			return nil, ExitError, true
 		}
-		if !interspersed || fs.NArg() == 0 {
+		if !interspersed || fs.NArg() == 0 || endedByTerminator(fs, rest) {
 			return append(pos, fs.Args()...), 0, false
 		}
 		pos = append(pos, fs.Arg(0))
 		rest = fs.Args()[1:]
 	}
+}
+
+// endedByTerminator reports whether the Parse of rest stopped because it
+// consumed a "--": from there on everything is positional. A "--" that is the
+// value of a flag (--root --) is not one, so the consumed arguments are
+// walked the way the flag package reads them.
+func endedByTerminator(fs *flag.FlagSet, rest []string) bool {
+	consumed := len(rest) - fs.NArg()
+	for i := 0; i < consumed; i++ {
+		a := rest[i]
+		if a == "--" {
+			return i == consumed-1
+		}
+		name := strings.TrimLeft(a, "-")
+		if strings.Contains(name, "=") {
+			continue
+		}
+		if f := fs.Lookup(name); f != nil {
+			if b, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !b.IsBoolFlag() {
+				i++ // the next argument is this flag's value
+			}
+		}
+	}
+	return false
 }
 
 type multi []string
