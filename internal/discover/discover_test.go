@@ -263,3 +263,28 @@ func TestALinkThatCannotBeAProfileIsSkippedWithTheReason(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallProblemNamesEachReasonWithItsText(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mk(t, dir+"/old.bak", "CLAUDE.md")
+	mk(t, dir+"/empty")
+	mk(t, dir+"/ok", "CLAUDE.md")
+	for path, want := range map[string]struct {
+		p    problem
+		text string
+	}{
+		file:             {notDirectory, "not a directory"},
+		dir + "/missing": {notDirectory, "not a directory"},
+		dir + "/old.bak": {backupCopy, "looks like a backup copy"},
+		dir + "/empty":   {noMarker, "does not look like an agent install"},
+		dir + "/ok":      {isInstall, ""},
+	} {
+		if got := installProblem(path, []string{"CLAUDE.md"}); got != want.p || got.String() != want.text {
+			t.Errorf("%s: got %d %q; want %d %q", path, got, got.String(), want.p, want.text)
+		}
+	}
+}

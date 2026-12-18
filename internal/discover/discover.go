@@ -59,7 +59,7 @@ func Find(home string, getenv func(string) string, existing []config.Profile) (f
 		// Real directories first: they win over any link to them.
 		var reals, done []string
 		for _, p := range paths {
-			if fsutil.LinkKind(p) == "" && installProblem(p, spec.Markers) == "" {
+			if fsutil.LinkKind(p) == "" && installProblem(p, spec.Markers) == isInstall {
 				if c, err := fsutil.Canonical(p); err == nil {
 					reals = append(reals, c)
 				}
@@ -80,7 +80,7 @@ func Find(home string, getenv func(string) string, existing []config.Profile) (f
 					continue // the real directory is listed on its own
 				}
 				root = real
-			} else if installProblem(path, spec.Markers) != "" {
+			} else if installProblem(path, spec.Markers) != isInstall {
 				continue
 			}
 			c, err := fsutil.Canonical(root)
@@ -137,22 +137,46 @@ func candidates(spec agents.DiscoverySpec) []string {
 	return out
 }
 
-// installProblem applies the generic rules: a directory (links followed), not
-// named like a backup copy, holding at least one marker. It returns "" for an
-// install, else the reason it is not one.
-func installProblem(root string, markers []string) string {
-	if st, err := os.Stat(root); err != nil || !st.IsDir() {
+// problem is the reason a directory is not an agent install; isInstall means
+// there is none.
+type problem int
+
+const (
+	isInstall problem = iota
+	notDirectory
+	backupCopy
+	noMarker
+)
+
+// String is the reason as the notes word it ("which looks like a backup copy").
+func (p problem) String() string {
+	switch p {
+	case notDirectory:
 		return "not a directory"
+	case backupCopy:
+		return "looks like a backup copy"
+	case noMarker:
+		return "does not look like an agent install"
+	}
+	return ""
+}
+
+// installProblem applies the generic rules: a directory (links followed), not
+// named like a backup copy, holding at least one marker. It returns isInstall
+// for an install, else the reason it is not one.
+func installProblem(root string, markers []string) problem {
+	if st, err := os.Stat(root); err != nil || !st.IsDir() {
+		return notDirectory
 	}
 	if backupLike(filepath.Base(root)) {
-		return "looks like a backup copy"
+		return backupCopy
 	}
 	for _, m := range markers {
 		if _, err := os.Stat(filepath.Join(root, m)); err == nil {
-			return ""
+			return isInstall
 		}
 	}
-	return "does not look like an agent install"
+	return noMarker
 }
 
 // resolveLink resolves a candidate that is a link to its real directory. When
@@ -165,9 +189,9 @@ func resolveLink(path string, markers []string) (real, note string) {
 		return "", fmt.Sprintf("%s: it is a symlink to %s, and profile root %s is not a directory", path, target, target)
 	}
 	switch p := installProblem(real, markers); p {
-	case "":
+	case isInstall:
 		return real, ""
-	case "not a directory":
+	case notDirectory:
 		return "", fmt.Sprintf("%s: it is a symlink to %s, and profile root %s is not a directory", path, target, real)
 	default:
 		return "", fmt.Sprintf("%s: it is a symlink to %s, which %s", path, real, p)
