@@ -34,7 +34,6 @@ You use gentle-ai and keep **more than one installation of the same agent**, for
 - It makes no network connections of its own and does not publish or sync anything to any cloud. (gentle-ai, which it runs, is a separate program with its own behavior.)
 - It does not update gentle-ai for you: you install gentle-ai, point the config at the binary, and update it yourself.
 - Restore never writes through a link to anywhere outside the profile's configured paths (the one exception is a profile root that is itself a link, which it follows so a backup can still be put back). See [Backups and restore](/backups-and-restore).
-- It does not prune old backups yet (see the [Roadmap](/roadmap)).
 
 ## Compatibility
 

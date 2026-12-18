@@ -40,5 +40,5 @@ The full description is in the [Security page](https://diegoazh.github.io/kunshi
 
 - A link created by restore points where the backup says; this cannot be judged, so each one is reported with its target.
 - Another process of the same user changing a profile during a sync or restore is not defended against.
-- Backups are never pruned and may contain tokens.
+- Backups may contain tokens. Old ones are pruned after a successful sync (the newest 10 per profile by default, `backups.auto_prune: false` turns it off) or with `kunshi backup prune`; the backup of the last sync is always kept. Pruning deletes through directory handles and never follows a link.
 - Not yet run: Windows amd64, Linux amd64 on real hardware, file symlinks on Windows without privilege, cancel-by-signal on Windows.

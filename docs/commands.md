@@ -11,6 +11,7 @@ kunshi profile remove NAME [--config PATH]
 kunshi sync [--profile NAME ...] [--dry-run] [--config PATH]
 kunshi status [--profile NAME ...] [--config PATH]
 kunshi restore --profile NAME --backup ID [--config PATH]
+kunshi backup prune [--profile NAME ...] [--keep N] [--dry-run] [--yes] [--config PATH]
 kunshi accept --profile NAME [--config PATH]
 kunshi version
 kunshi help
@@ -20,7 +21,7 @@ kunshi help
 
 A config with no profiles is valid, but `sync` and `status` refuse it with "no profiles configured; add one with `kunshi profile discover` or `kunshi profile add NAME --root PATH`".
 
-`--profile` can be repeated for `sync` and `status`. `restore` and `accept` need exactly one. `--config` defaults to `~/.config/kunshi/config.yaml`.
+`--profile` can be repeated for `sync`, `status` and `backup prune`. `restore` and `accept` need exactly one. `--config` defaults to `~/.config/kunshi/config.yaml`.
 
 ## Exit codes
 
@@ -103,6 +104,8 @@ Runs `gentle-ai sync --agent <agent>` for each profile (default profile first, t
 
 A sync that changes nothing says `instruction_file: unchanged` and deletes its own backup. Any change, `needs_review` or failure keeps it.
 
+After a profile ends `ok`, the sync prunes that profile's old backups when its `backups.auto_prune` is on (the default): it keeps the newest `backups.keep` (10 by default) and always the backup of the last sync, and reports `removed 3 old backups (keeps 10)`. A profile that ends failed, rolled back or `needs_review` is never pruned. A sync that finds profiles without a `backups` block adds it with the defaults before it runs anything and prints one line (`added backups settings to profiles personal, work (auto_prune: true, keep: 10); edit <config path> to change them`); with `--dry-run` it writes nothing and says `would add backups settings to ...`.
+
 `sync` (not `--dry-run`) takes a lock: a second concurrent run fails at once and names the holder's pid. Ctrl+C and SIGTERM (and SIGHUP on Unix unless it was ignored when the process started) cancel the run, roll back the running profile, remove its temporary home and exit 1; profiles that had not started are reported as skipped.
 
 ## status
@@ -118,6 +121,16 @@ kunshi restore --profile NAME --backup ID
 ```
 
 Puts back exactly the files of a backup this tool took, after verifying every SHA-256, writing only inside the profile's configured paths. It never prunes and never removes the backup. The full rules are on [Backups and restore](/backups-and-restore).
+
+## backup prune
+
+```sh
+kunshi backup prune [--profile NAME ...] [--keep N] [--dry-run] [--yes] [--config PATH]
+```
+
+Deletes old backups by hand. For each configured profile (or the ones named with `--profile`) it keeps the newest `keep` backups of the config, or `--keep N` (an integer of at least 1) for this run only, and always the backup of the profile's last sync. It ignores `auto_prune`: running it is the request. It prints the plan first, per profile what it keeps and what it would delete with each backup's id, age (for example `48 days old`) and size, plus the counts and sizes per profile and in total, and then asks `Delete N backups (SIZE)? [y/N]` (default no) on a terminal. Without a terminal it needs `--yes`, otherwise it prints the plan and a hint and exits 1 without deleting. `--dry-run` prints the plan and deletes nothing. With nothing to delete it says so and exits 0. If a backup cannot be deleted the others still go, a warning names it and the exit code is 1.
+
+Backup folders whose name is not a configured profile are listed as "not in the config" and deleted only when named with `--profile NAME` (they keep `--keep` or 10). Like `sync`, it adds a missing `backups` block with the defaults to the config first, and it takes the run lock: while another run holds it, it fails with the same message. Backups may contain tokens and a deletion is final. Details: [Backups and restore](/backups-and-restore#pruning-old-backups).
 
 ## accept
 
