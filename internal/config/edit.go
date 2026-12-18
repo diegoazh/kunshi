@@ -166,8 +166,10 @@ func RemoveProfile(path, home, name string) error {
 
 // Create writes a new config file with the given gentle-ai binary and
 // profiles (possibly none). It never overwrites: an existing path is an error.
-// The directory is created private to the user and so is the file, because it
-// names a program that kunshi runs. The content is validated before anything
+// The file appears whole or not at all (see fsutil.WriteFileExclusive), so an
+// interrupted init leaves nothing that blocks a retry. The directory is
+// created private to the user and so is the file, because it names a program
+// that kunshi runs. The content is validated before anything
 // is created.
 //
 // nps is not modified; the profiles as written (agent defaulted, root
@@ -210,14 +212,7 @@ func Create(path, home, gentleAI string, nps []NewProfile) ([]NewProfile, error)
 	if err := fsutil.MkdirAllPrivate(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := f.Write(out); err != nil {
-		return nil, errors.Join(err, f.Close(), os.Remove(path))
-	}
-	if err := f.Close(); err != nil {
+	if err := fsutil.WriteFileExclusive(path, out, 0o600); err != nil {
 		return nil, err
 	}
 	return resolved, nil

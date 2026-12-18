@@ -357,3 +357,31 @@ func TestAddProfilesAndCreateReturnTheResolvedProfilesAndLeaveTheInputAlone(t *t
 		t.Errorf("no profiles: got %v err %v", got, err)
 	}
 }
+
+func TestCreateLeavesOnlyTheConfigAndExactlyOneConcurrentCreateWins(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "k")
+	p := filepath.Join(dir, "config.yaml")
+	const n = 6
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		go func() {
+			_, err := Create(p, h, testutil.Abs("/bin/ga"), nil)
+			errs <- err
+		}()
+	}
+	won := 0
+	for i := 0; i < n; i++ {
+		if err := <-errs; err == nil {
+			won++
+		}
+	}
+	if won != 1 {
+		t.Errorf("%d creates succeeded, want exactly 1", won)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("directory holds %v, want only config.yaml", entries)
+	}
+	if _, err := Load(p, h); err != nil {
+		t.Errorf("the config does not load: %v", err)
+	}
+}
