@@ -16,6 +16,7 @@ import (
 	"github.com/diegoazh/kunshi/internal/agents"
 	"github.com/diegoazh/kunshi/internal/config"
 	"github.com/diegoazh/kunshi/internal/discover"
+	"github.com/diegoazh/kunshi/internal/runlock"
 )
 
 const noProfilesHint = "no profiles configured; add one with `kunshi profile discover` or `kunshi profile add NAME --root PATH`"
@@ -37,6 +38,18 @@ func getenvOf(environ []string) func(string) string {
 		}
 	}
 	return func(k string) string { return m[k] }
+}
+
+// locked runs a read-modify-write of the config under the run lock that accept
+// takes, so two commands (or a sync) never overwrite each other's edit. The
+// lock is held only for the write, never while the user is being asked.
+func locked(rt Runtime, fn func() error) error {
+	lock, err := runlock.Acquire(rt.Env.StateDir)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	return fn()
 }
 
 // loadForEdit reads the config for a profile command. A missing file gets a
@@ -84,7 +97,7 @@ func runInit(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
-	if err := config.Create(cfgPath, rt.Env.Home, bin, chosen); err != nil {
+	if err := locked(rt, func() error { return config.Create(cfgPath, rt.Env.Home, bin, chosen) }); err != nil {
 		return fail(err)
 	}
 	fmt.Fprintf(stdout, "created %s (gentle_ai: %s)\n", cfgPath, bin)
@@ -168,7 +181,7 @@ func runDiscover(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 	if len(chosen) == 0 {
 		return ExitOK
 	}
-	if err := config.AddProfiles(cfgPath, rt.Env.Home, chosen); err != nil {
+	if err := locked(rt, func() error { return config.AddProfiles(cfgPath, rt.Env.Home, chosen) }); err != nil {
 		fmt.Fprintf(stderr, "profile discover: %v\n", err)
 		return ExitError
 	}
@@ -204,7 +217,7 @@ func runAdd(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 	}
 	np := config.NewProfile{Name: pos[0], Agent: agent, Root: root, Default: def}
 	nps := []config.NewProfile{np}
-	if err := config.AddProfiles(cfgPath, rt.Env.Home, nps); err != nil {
+	if err := locked(rt, func() error { return config.AddProfiles(cfgPath, rt.Env.Home, nps) }); err != nil {
 		fmt.Fprintf(stderr, "profile add: %v\n", err)
 		return ExitError
 	}
@@ -267,7 +280,7 @@ func runRemove(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "profile remove: unexpected argument %q\n", pos[1])
 		return ExitError
 	}
-	if err := config.RemoveProfile(cfgPath, rt.Env.Home, pos[0]); err != nil {
+	if err := locked(rt, func() error { return config.RemoveProfile(cfgPath, rt.Env.Home, pos[0]) }); err != nil {
 		fmt.Fprintf(stderr, "profile remove: %v\n", err)
 		if errors.Is(err, os.ErrNotExist) {
 			fmt.Fprintln(stderr, "run `kunshi init` to create it")

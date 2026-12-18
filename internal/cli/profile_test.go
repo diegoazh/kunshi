@@ -1,13 +1,16 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/diegoazh/kunshi/internal/config"
+	"github.com/diegoazh/kunshi/internal/runlock"
 	"github.com/diegoazh/kunshi/internal/testutil"
 )
 
@@ -730,5 +733,63 @@ func TestProfileAddRejectsASymlinkedRootLikeSync(t *testing.T) {
 	}
 	if x.read(x.cfg) != before {
 		t.Error("the config changed")
+	}
+}
+
+func TestConfigEditsRefuseWhileAnotherRunHoldsTheLock(t *testing.T) {
+	x := newFx(t)
+	x.install(".claude-work", "settings.json")
+	lock, err := runlock.Acquire(x.dir + "/state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	before := x.read(x.cfg)
+	fresh := x.newCfg()
+	for name, args := range map[string][]string{
+		"add":      {"profile", "add", "w", "--root", x.home + "/.claude-work", "--config", x.cfg},
+		"remove":   {"profile", "remove", "personal", "--config", x.cfg},
+		"discover": {"profile", "discover", "--yes", "--config", x.cfg},
+		"init":     {"init", "--yes", "--gentle-ai", x.dir + "/bin/gentle-ai", "--config", fresh},
+	} {
+		code, _, errOut := x.run(args...)
+		if code != ExitError || !strings.Contains(errOut, "another kunshi run holds") {
+			t.Errorf("%s: code=%d err=%q", name, code, errOut)
+		}
+	}
+	if x.read(x.cfg) != before {
+		t.Error("the config changed")
+	}
+	if _, err := os.Stat(fresh); !os.IsNotExist(err) {
+		t.Error("init wrote a config while the lock was held")
+	}
+}
+
+func TestParallelAddsNeverLoseAnUpdate(t *testing.T) {
+	x := newFx(t)
+	const n = 8
+	var wg sync.WaitGroup
+	okRuns := make([]bool, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			name := fmt.Sprintf("p%d", i)
+			code, _, errOut := x.run("profile", "add", name, "--root", fmt.Sprintf("%s/.claude-p%d", x.home, i), "--config", x.cfg)
+			okRuns[i] = code == ExitOK
+			if code != ExitOK && !strings.Contains(errOut, "another kunshi run holds") {
+				t.Errorf("%s: code=%d err=%q", name, code, errOut)
+			}
+		}()
+	}
+	wg.Wait()
+	reported := 0
+	for _, ok := range okRuns {
+		if ok {
+			reported++
+		}
+	}
+	if got := len(x.load(x.cfg).Profiles) - 1; got != reported {
+		t.Errorf("%d runs reported success but %d profiles were added", reported, got)
 	}
 }
