@@ -979,7 +979,9 @@ type lockProbe struct {
 func (p *lockProbe) Read(b []byte) (int, error) {
 	l, err := runlock.Acquire(p.state)
 	p.errs = append(p.errs, err)
-	l.Release()
+	if err == nil {
+		l.Release()
+	}
 	return p.r.Read(b)
 }
 
