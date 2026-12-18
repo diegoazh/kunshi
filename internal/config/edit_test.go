@@ -3,8 +3,11 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/diegoazh/kunshi/internal/testutil"
 )
@@ -264,5 +267,34 @@ func TestHomeForm(t *testing.T) {
 		if got := HomeForm(in, h); got != want {
 			t.Errorf("HomeForm(%q)=%q want %q", in, got, want)
 		}
+	}
+}
+
+func TestExpandHome(t *testing.T) {
+	if got := ExpandHome("~/a", h); got != filepath.Join(h, "a") {
+		t.Errorf("got %q", got)
+	}
+	if got := ExpandHome("rel", h); got != "rel" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestEncodeReportsAnInvalidDocument(t *testing.T) {
+	if _, err := encode(&yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.AliasNode}}}); err == nil {
+		t.Error("an alias without a target cannot be encoded")
+	}
+}
+
+func TestCreateReportsAFileItCannotCreate(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory this user cannot write to")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+	if err := Create(filepath.Join(dir, "config.yaml"), h, testutil.Abs("/bin/ga"), nil); err == nil {
+		t.Error("expected an error")
 	}
 }
