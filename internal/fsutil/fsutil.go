@@ -45,7 +45,7 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := errors.Join(werr, cherr, tmp.Close()); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	return Rename(tmp.Name(), path)
 }
 
 // WriteFileKeepLink is WriteFileAtomic for a file the user asked to edit: if
