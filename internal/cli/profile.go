@@ -19,8 +19,6 @@ import (
 	"github.com/diegoazh/kunshi/internal/runlock"
 )
 
-const noProfilesHint = "no profiles configured; add one with `kunshi profile discover` or `kunshi profile add NAME --root PATH`"
-
 // getenvOf makes a lookup of the Runtime's environment, the same one the
 // stock runs get, so discovery sees what a sync would see.
 func getenvOf(environ []string) func(string) string {
