@@ -5,7 +5,7 @@
 
 **Run gentle-ai in every profile.**
 
-Run the stock [Gentle AI™](https://github.com/Gentleman-Programming/gentle-ai) CLI (`gentle-ai`) once per local agent profile, for Claude Code, Codex and OpenCode, with as many profiles of each as you like.
+Sync every install of Claude Code, Codex or OpenCode, like `~/.claude` and `~/.claude-work`, with the stock [Gentle AI™](https://github.com/Gentleman-Programming/gentle-ai) CLI (`gentle-ai`). kunshi runs it once per install and keeps a backup before each run.
 
 > **Independent community tool.** kunshi is not affiliated with, endorsed by, or supported by Gentle AI or its maintainers. Gentle AI™ is a trademark of Alan Buscaglia.
 >
@@ -101,6 +101,18 @@ kunshi status          # last sync, drift, backups
 ```
 
 `gentle_ai` is an executed program: point it only at a binary you trust and keep the config file writable by you alone.
+
+## Coming next (work in progress)
+
+Profile commands, so you no longer write the config by hand:
+
+- `kunshi init`: creates the config. It finds `gentle-ai`, detects your installs (`~/.claude`, `~/.claude-work`, `~/.codex*`, `~/.config/opencode*`) and asks before adding each one.
+- `kunshi profile discover`: looks for new installs later and offers to add them.
+- `kunshi profile add NAME --agent AGENT --root PATH [--default]`: adds a profile by hand.
+- `kunshi profile list`: shows the configured profiles.
+- `kunshi profile remove NAME`: removes a profile from the config. Its folder and backups stay.
+
+Until then, write the config by hand as shown above.
 
 ## Configuration
 
