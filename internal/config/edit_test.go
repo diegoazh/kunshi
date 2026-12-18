@@ -1,0 +1,268 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/diegoazh/kunshi/internal/testutil"
+)
+
+func read(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestAddProfilesAppendsKeepingCommentsOrderAndMode(t *testing.T) {
+	p := write(t, acceptCfg)
+	err := AddProfiles(p, h, []NewProfile{
+		{Name: "extra", Root: filepath.Join(h, ".alpha-extra")},
+		{Name: "bee", Agent: "beta", Root: filepath.Join(h, ".beta"), Default: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := read(t, p)
+	for _, want := range []string{"# top comment", "# kept", "name: extra\n    agent: alpha\n    root: ~/.alpha-extra\n", "name: bee\n    agent: beta\n", "default: true"} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("%q missing:\n%s", want, raw)
+		}
+	}
+	if strings.Index(raw, "name: personal") > strings.Index(raw, "name: extra") || strings.Index(raw, "name: extra") > strings.Index(raw, "name: bee") {
+		t.Errorf("order not kept:\n%s", raw)
+	}
+	c, err := Load(p, h)
+	if err != nil || len(c.Profiles) != 5 || c.Profiles[3].Root != filepath.Join(h, ".alpha-extra") || !c.Profiles[4].Default {
+		t.Fatalf("err=%v profiles=%+v", err, c)
+	}
+	if st, _ := os.Stat(p); st.Mode().Perm() != testutil.Perm(0o640) {
+		t.Errorf("mode=%v", st.Mode())
+	}
+}
+
+func TestAddProfilesDefaultsTheAgentAndExpandsTilde(t *testing.T) {
+	p := write(t, testutil.YAML("gentle_ai: /bin/ga\nprofiles: []\n"))
+	if err := AddProfiles(p, h, []NewProfile{{Name: "a", Root: "~/x/"}}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p, h)
+	if err != nil || c.Profiles[0].Agent != "alpha" || c.Profiles[0].Root != filepath.Join(h, "x") {
+		t.Fatalf("err=%v c=%+v", err, c)
+	}
+	if !strings.Contains(read(t, p), "root: ~/x\n") || strings.Contains(read(t, p), "[]") {
+		t.Errorf("block style and ~ form expected:\n%s", read(t, p))
+	}
+}
+
+func TestAddProfilesWorksOnEveryShapeOfAnEmptyProfilesKey(t *testing.T) {
+	for name, y := range map[string]string{
+		"flow list": testutil.YAML("gentle_ai: /bin/ga\nprofiles: []\n"),
+		"null":      testutil.YAML("gentle_ai: /bin/ga\nprofiles:\n"),
+		"absent":    testutil.YAML("gentle_ai: /bin/ga\n"),
+	} {
+		p := write(t, y)
+		if err := AddProfiles(p, h, []NewProfile{{Name: "a", Root: testutil.Abs("/r")}}); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if c, err := Load(p, h); err != nil || len(c.Profiles) != 1 {
+			t.Errorf("%s: err=%v", name, err)
+		}
+	}
+}
+
+func TestAddProfilesRefusesAndLeavesTheFileUntouched(t *testing.T) {
+	sub := func(old, new string) string { return strings.Replace(acceptCfg, old, new, 1) }
+	cfg := sub("default: true", "") // no default yet
+	std := filepath.Join(h, ".alpha")
+	cases := map[string]struct {
+		np   NewProfile
+		want string
+	}{
+		"bad name":          {NewProfile{Name: "bad name", Root: testutil.Abs("/n")}, "invalid profile name"},
+		"empty name":        {NewProfile{Name: "", Root: testutil.Abs("/n")}, "profile name is required"},
+		"duplicate name":    {NewProfile{Name: "plain", Root: testutil.Abs("/n")}, "duplicate profile name"},
+		"relative root":     {NewProfile{Name: "n", Root: "rel/dir"}, "must be absolute"},
+		"empty root":        {NewProfile{Name: "n"}, "root is required"},
+		"unknown agent":     {NewProfile{Name: "n", Agent: "gamma", Root: testutil.Abs("/n")}, `unknown agent "gamma" (known: alpha, beta)`},
+		"root of another":   {NewProfile{Name: "n", Root: testutil.Abs("/w")}, "root " + testutil.Abs("/w") + ` is already used by profile "aliased"`},
+		"same root cleaned": {NewProfile{Name: "n", Root: testutil.Abs("/w/./")}, "already used by profile"},
+		"default off root":  {NewProfile{Name: "n", Root: testutil.Abs("/n"), Default: true}, "default alpha profile root must be " + std},
+	}
+	for name, tc := range cases {
+		p := write(t, cfg)
+		err := AddProfiles(p, h, []NewProfile{tc.np})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err=%v want %q", name, err, tc.want)
+		}
+		if read(t, p) != cfg {
+			t.Errorf("%s: the file changed", name)
+		}
+	}
+	p := write(t, acceptCfg) // personal is already the alpha default
+	if err := AddProfiles(p, h, []NewProfile{{Name: "n", Root: std, Default: true}}); err == nil || !strings.Contains(err.Error(), "more than one default profile for agent alpha") {
+		t.Errorf("second default: %v", err)
+	}
+	if err := AddProfiles(p, h, []NewProfile{{Name: "n", Root: testutil.Abs("/n1")}, {Name: "n", Root: testutil.Abs("/n2")}}); err == nil || !strings.Contains(err.Error(), "duplicate profile name") || read(t, p) != acceptCfg {
+		t.Errorf("a batch is checked as a whole and applied all or nothing: %v", err)
+	}
+	if err := AddProfiles(p, h, []NewProfile{{Name: "n1", Root: testutil.Abs("/n")}, {Name: "n2", Root: testutil.Abs("/n/")}}); err == nil || !strings.Contains(err.Error(), "already used by profile") {
+		t.Errorf("batch roots: %v", err)
+	}
+	if err := AddProfiles(p, h, nil); err != nil || read(t, p) != acceptCfg {
+		t.Errorf("nothing to add: %v", err)
+	}
+}
+
+func TestAddProfilesAcceptsTheStandardRootAsDefault(t *testing.T) {
+	p := write(t, testutil.YAML("gentle_ai: /bin/ga\n"))
+	std := filepath.Join(h, ".alpha")
+	if err := AddProfiles(p, h, []NewProfile{{Name: "main", Root: "~/.alpha", Default: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := Load(p, h); err != nil || !c.Profiles[0].Default || c.Profiles[0].Root != std {
+		t.Errorf("err=%v", err)
+	}
+}
+
+func TestAddProfilesReportsAMissingOrBrokenConfig(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "none.yaml")
+	if err := AddProfiles(missing, h, []NewProfile{{Name: "a", Root: testutil.Abs("/r")}}); !os.IsNotExist(err) {
+		t.Errorf("a missing config is reported as such: %v", err)
+	}
+	if err := AddProfiles(write(t, "profiles: []\n"), h, []NewProfile{{Name: "a", Root: testutil.Abs("/r")}}); err == nil || !strings.Contains(err.Error(), "gentle_ai is required") {
+		t.Errorf("an invalid config is not edited: %v", err)
+	}
+}
+
+func TestRemoveProfileEditsOnlyConfig(t *testing.T) {
+	p := write(t, acceptCfg)
+	if err := RemoveProfile(p, h, "aliased"); err != nil {
+		t.Fatal(err)
+	}
+	raw := read(t, p)
+	if strings.Contains(raw, "aliased") || !strings.Contains(raw, "# top comment") || !strings.Contains(raw, "# kept") {
+		t.Errorf("only the profile goes:\n%s", raw)
+	}
+	c, err := Load(p, h)
+	if err != nil || len(c.Profiles) != 2 {
+		t.Fatalf("err=%v", err)
+	}
+	if st, _ := os.Stat(p); st.Mode().Perm() != testutil.Perm(0o640) {
+		t.Errorf("mode=%v", st.Mode())
+	}
+}
+
+func TestRemoveProfileAllowsTheLastOneAndRejectsUnknown(t *testing.T) {
+	p := write(t, testutil.YAML("gentle_ai: /bin/ga\nprofiles:\n  - name: only\n    root: /r\n"))
+	if err := RemoveProfile(p, h, "ghost"); err == nil || !strings.Contains(err.Error(), `unknown profile "ghost"`) {
+		t.Errorf("err=%v", err)
+	}
+	if err := RemoveProfile(p, h, "only"); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := Load(p, h); err != nil || len(c.Profiles) != 0 {
+		t.Errorf("err=%v", err)
+	}
+	if err := AddProfiles(p, h, []NewProfile{{Name: "again", Root: testutil.Abs("/r")}}); err != nil {
+		t.Errorf("a config emptied by remove can be added to: %v", err)
+	}
+	if err := RemoveProfile(filepath.Join(t.TempDir(), "none"), h, "x"); !os.IsNotExist(err) {
+		t.Errorf("err=%v", err)
+	}
+	noList := write(t, testutil.YAML("gentle_ai: /bin/ga\n"))
+	if err := RemoveProfile(noList, h, "x"); err == nil || !strings.Contains(err.Error(), "unknown profile") {
+		t.Errorf("err=%v", err)
+	}
+}
+
+func TestCreateWritesAPrivateConfigWithProfiles(t *testing.T) {
+	base := t.TempDir()
+	p := filepath.Join(base, "new", "kunshi", "config.yaml")
+	ga := testutil.Abs("/opt/gentle ai/bin/gentle-ai")
+	err := Create(p, h, ga, []NewProfile{{Name: "main", Agent: "alpha", Root: filepath.Join(h, ".alpha"), Default: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := read(t, p)
+	if !strings.HasPrefix(raw, "# ") || !strings.Contains(raw, "https://diegoazh.github.io/kunshi/configuration") {
+		t.Errorf("header comment missing:\n%s", raw)
+	}
+	c, err := Load(p, h)
+	if err != nil || c.GentleAI != ga || len(c.Profiles) != 1 || !c.Profiles[0].Default {
+		t.Fatalf("err=%v c=%+v", err, c)
+	}
+	if st, _ := os.Stat(p); st.Mode().Perm() != testutil.Perm(0o600) {
+		t.Errorf("file mode=%v", st.Mode())
+	}
+	if st, _ := os.Stat(filepath.Dir(p)); st.Mode().Perm() != testutil.Perm(0o700) {
+		t.Errorf("dir mode=%v", st.Mode())
+	}
+}
+
+func TestCreateAllowsZeroProfiles(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.yaml")
+	if err := Create(p, h, testutil.Abs("/bin/ga"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := Load(p, h); err != nil || len(c.Profiles) != 0 {
+		t.Errorf("err=%v", err)
+	}
+}
+
+func TestCreateNeverOverwritesAndSuggestsDiscover(t *testing.T) {
+	p := write(t, acceptCfg)
+	err := Create(p, h, testutil.Abs("/bin/ga"), nil)
+	if err == nil || !strings.Contains(err.Error(), "already exists") || !strings.Contains(err.Error(), "kunshi profile discover") {
+		t.Errorf("err=%v", err)
+	}
+	if read(t, p) != acceptCfg {
+		t.Error("the existing config was changed")
+	}
+}
+
+func TestCreateValidatesBeforeTouchingTheDisk(t *testing.T) {
+	base := t.TempDir()
+	p := filepath.Join(base, "sub", "config.yaml")
+	if err := Create(p, h, "gentle-ai", nil); err == nil || !strings.Contains(err.Error(), "gentle_ai must be absolute") {
+		t.Errorf("err=%v", err)
+	}
+	if err := Create(p, h, testutil.Abs("/bin/ga"), []NewProfile{{Name: "a", Root: "rel"}}); err == nil || !strings.Contains(err.Error(), "must be absolute") {
+		t.Errorf("err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(base, "sub")); !os.IsNotExist(err) {
+		t.Errorf("nothing may be created when the config is invalid: %v", err)
+	}
+	if err := Create(p, h, testutil.Abs("/bin/ga"), []NewProfile{{Name: "a", Root: testutil.Abs("/r")}, {Name: "a", Root: testutil.Abs("/r2")}}); err == nil {
+		t.Error("duplicate names are refused")
+	}
+}
+
+func TestCreateFailsWhenTheDirectoryCannotBeMade(t *testing.T) {
+	base := t.TempDir()
+	if err := os.WriteFile(filepath.Join(base, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Create(filepath.Join(base, "file", "config.yaml"), h, testutil.Abs("/bin/ga"), nil); err == nil {
+		t.Error("expected an error")
+	}
+}
+
+func TestHomeForm(t *testing.T) {
+	for in, want := range map[string]string{
+		filepath.Join(h, ".claude"):  "~/.claude",
+		filepath.Join(h, "a", "b"):   "~/a/b",
+		h:                            "~",
+		testutil.Abs("/elsewhere/x"): testutil.Abs("/elsewhere/x"),
+		h + "-other":                 h + "-other",
+	} {
+		if got := HomeForm(in, h); got != want {
+			t.Errorf("HomeForm(%q)=%q want %q", in, got, want)
+		}
+	}
+}
