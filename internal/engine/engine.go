@@ -170,6 +170,9 @@ type syncer struct {
 // Sync runs stock gentle-ai for each selected profile and applies post-rules.
 // A non-nil error means nothing was attempted; per-profile failures are in the report.
 func Sync(ctx context.Context, env Env, cfg *config.Config, opts SyncOptions) (*SyncReport, error) {
+	if len(cfg.Profiles) == 0 {
+		return nil, config.ErrNoProfiles
+	}
 	profiles, err := selected(cfg, opts.Profiles)
 	if err != nil {
 		return nil, err

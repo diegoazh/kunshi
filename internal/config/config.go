@@ -174,6 +174,10 @@ func (p *Profile) adoptAlias() error {
 	return nil
 }
 
+// ErrNoProfiles is what sync and status report for a valid config without
+// profiles: the file is fine, there is just nothing to run yet.
+var ErrNoProfiles = errors.New("no profiles configured; add one with `kunshi profile discover` or `kunshi profile add`")
+
 // nameRe keeps profile names safe to use as directory names.
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
@@ -183,9 +187,6 @@ func (c *Config) validate() error {
 	}
 	if !filepath.IsAbs(c.GentleAI) {
 		return fmt.Errorf("gentle_ai must be absolute after expansion, got %q", c.GentleAI)
-	}
-	if len(c.Profiles) == 0 {
-		return errors.New("no profiles configured")
 	}
 	seen := map[string]bool{}
 	defaults := map[string]int{}
