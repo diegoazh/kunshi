@@ -93,7 +93,7 @@ kunshi profile remove NAME
 
 Removes the profile from the config and nothing else: not its folder, not the state directory, not its backups (they stay in the state directory). Removing the last profile is allowed; an unknown name is an error.
 
-All profile commands and `init` take the same run lock as `accept` around the edit, so two of them (or a `sync`) never overwrite each other's change; a second one fails at once and names the holder. When `init` or `profile discover` would ask questions, they check the lock first and fail before the first one, so your answers are never lost to a running `sync`; the lock is not held while you answer, only for the write. They edit the file in place: comments and key order are kept (quoting and blank lines may be normalized), the file keeps its mode, the result is validated with the same parser as every other command before an atomic replace, and on any error the file is untouched.
+All profile commands and `init` take the same run lock as `accept` around the edit, so two of them (or a `sync`) never overwrite each other's change; a second one fails at once and names the holder. When `init` or `profile discover` would ask questions, they check the lock first and fail before the first one, so your answers are never lost to a running `sync`; the lock is not held while you answer, only for the write. `profile discover` and `profile list` also take it, briefly, to read the config, so while another run holds it they fail with the same message. They edit the file in place: comments and key order are kept (quoting and blank lines may be normalized), the file keeps its mode, the result is validated with the same parser as every other command before an atomic replace, and on any error the file is untouched.
 
 ## sync
 
