@@ -181,6 +181,9 @@ var ErrNoProfiles = errors.New("no profiles configured; add one with `kunshi pro
 // nameRe keeps profile names safe to use as directory names.
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
+// ValidName reports whether name satisfies the profile name rule.
+func ValidName(name string) bool { return nameRe.MatchString(name) }
+
 func (c *Config) validate() error {
 	if c.GentleAI == "" {
 		return errors.New("gentle_ai is required")

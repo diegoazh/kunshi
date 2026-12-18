@@ -1,0 +1,168 @@
+// Package discover finds the agent installs on this machine that could become
+// profiles. It is agent-neutral: each driver declares its candidates and
+// markers (agents.Discoverer); the rules here are the same for every agent.
+package discover
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/diegoazh/kunshi/internal/agents"
+	"github.com/diegoazh/kunshi/internal/config"
+	"github.com/diegoazh/kunshi/internal/fsutil"
+)
+
+// Found is one install that looks like an agent profile.
+type Found struct {
+	Agent string
+	// Root is the install's directory as spelled by the driver's candidates,
+	// except that the agent's standard root always has the driver's spelling.
+	Root string
+	// Name is the proposed profile name: valid, and free among the configured
+	// profiles and the earlier proposals.
+	Name string
+	// Default is true when this is the agent's standard root and the agent has
+	// no default profile yet.
+	Default bool
+	// ConfiguredAs is the name of the configured profile that already uses
+	// Root, or "" when the install is new.
+	ConfiguredAs string
+}
+
+// Find returns the installs of every registered agent that has discovery, in
+// agent id order and, within an agent, in candidate order. existing is the list
+// of configured profiles (nil for a new config).
+func Find(home string, getenv func(string) string, existing []config.Profile) []Found {
+	taken := make([]string, 0, len(existing))
+	for _, p := range existing {
+		taken = append(taken, p.Name)
+	}
+	var out []Found
+	for _, drv := range agents.All() {
+		dsc, ok := drv.(agents.Discoverer)
+		if !ok {
+			continue
+		}
+		spec := dsc.Discovery(home, getenv)
+		hasDefault := slices.ContainsFunc(existing, func(p config.Profile) bool { return p.Default && p.Agent == drv.ID() })
+		std := drv.DefaultRoot(home)
+		var canon []string
+		for _, root := range candidates(spec) {
+			if !isInstall(root, spec.Markers) {
+				continue
+			}
+			c, err := fsutil.Canonical(root)
+			if err != nil || slices.ContainsFunc(canon, func(o string) bool { return fsutil.EqualPath(o, c) }) {
+				continue
+			}
+			canon = append(canon, c)
+			isStd := fsutil.SamePath(root, std)
+			if isStd {
+				root = std
+			}
+			f := Found{Agent: drv.ID(), Root: root}
+			for _, p := range existing {
+				if fsutil.SamePath(p.Root, root) {
+					f.ConfiguredAs = p.Name
+					break
+				}
+			}
+			if f.ConfiguredAs == "" {
+				f.Name = ProposeName(root, drv.ID(), taken)
+				taken = append(taken, f.Name)
+				f.Default = isStd && !hasDefault
+			}
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// candidates expands a spec into directory paths, without duplicates, in the
+// order the driver listed them; siblings of one base come sorted by name.
+func candidates(spec agents.DiscoverySpec) []string {
+	var out []string
+	add := func(p string) {
+		if p = filepath.Clean(p); !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	for _, p := range spec.Exact {
+		add(p)
+	}
+	for _, base := range spec.Siblings {
+		entries, err := os.ReadDir(filepath.Dir(base))
+		if err != nil {
+			continue
+		}
+		prefix := filepath.Base(base) + "-"
+		for _, e := range entries { // ReadDir sorts by name
+			if strings.HasPrefix(e.Name(), prefix) {
+				add(filepath.Join(filepath.Dir(base), e.Name()))
+			}
+		}
+	}
+	return out
+}
+
+// isInstall applies the generic rules: a directory (links followed), not named
+// like a backup copy, holding at least one marker.
+func isInstall(root string, markers []string) bool {
+	if st, err := os.Stat(root); err != nil || !st.IsDir() {
+		return false
+	}
+	if backupLike(filepath.Base(root)) {
+		return false
+	}
+	for _, m := range markers {
+		if _, err := os.Stat(filepath.Join(root, m)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// backupTokens are the words that make a directory name a backup or leftover
+// copy (".claude.bak", ".claude-old", ".claude.LEGACY-merged-2026..."), alone
+// or followed by digits.
+var backupTokens = regexp.MustCompile(`^(bak|backup|old|orig|legacy)[0-9]*$`)
+
+var nameSplit = regexp.MustCompile(`[.\-_ ]+`)
+
+func backupLike(name string) bool {
+	if strings.HasSuffix(name, "~") {
+		return true
+	}
+	for _, tok := range nameSplit.Split(strings.ToLower(name), -1) {
+		if backupTokens.MatchString(tok) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	notNameChar = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+	startTrim   = regexp.MustCompile(`^[^A-Za-z0-9]+`)
+)
+
+// ProposeName derives a profile name from a root: its base name without the
+// leading dot, reduced to the characters a profile name allows, and suffixed
+// -2, -3, ... while it is in taken. A base with nothing usable falls back to
+// the agent id.
+func ProposeName(root, agent string, taken []string) string {
+	n := notNameChar.ReplaceAllString(filepath.Base(root), "-")
+	n = strings.TrimRight(startTrim.ReplaceAllString(n, ""), "-")
+	if n == "" || !config.ValidName(n) {
+		n = agent
+	}
+	name := n
+	for i := 2; slices.Contains(taken, name); i++ {
+		name = fmt.Sprintf("%s-%d", n, i)
+	}
+	return name
+}

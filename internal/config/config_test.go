@@ -218,3 +218,11 @@ func TestFirstBlockIsOptional(t *testing.T) {
 		t.Error("an omitted first_block stays empty; the filter uses keep order")
 	}
 }
+
+func TestValidName(t *testing.T) {
+	for n, want := range map[string]bool{"work": true, "a.b_c-d": true, "9x": true, "": false, "-x": false, ".x": false, "a b": false, "a/b": false} {
+		if got := ValidName(n); got != want {
+			t.Errorf("ValidName(%q)=%v", n, got)
+		}
+	}
+}
