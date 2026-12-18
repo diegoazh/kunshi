@@ -85,11 +85,13 @@ func (driver) Allowlist(string) []reconcile.AllowEntry {
 	}
 }
 
-// Discovery lists ~/.claude, its "-*" siblings and CLAUDE_CONFIG_DIR. Markers
-// come from what the driver manages (CLAUDE.md, settings.json, .claude.json,
-// output-styles) plus the layout Claude Code itself creates (projects, plugins,
-// sessions); generic names such as "skills" are left out so a stray folder
-// named like a profile is not mistaken for an install.
+// Discovery lists ~/.claude, its "-*" siblings and CLAUDE_CONFIG_DIR. A
+// directory is an install when it holds one of the markers: CLAUDE.md,
+// settings.json, .claude.json and output-styles, which this driver manages, and
+// projects, plugins and sessions, which Claude Code itself creates. skills,
+// agents and commands are managed folders too, but they are not markers: a
+// folder holding only those is not taken for an install. Each driver declares
+// its own list (OpenCode's, for one, does accept commands, plugins and skills).
 func (driver) Discovery(h string, getenv func(string) string) agents.DiscoverySpec {
 	std := filepath.Join(h, home)
 	exact := []string{std}
