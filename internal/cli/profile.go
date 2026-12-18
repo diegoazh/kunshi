@@ -45,6 +45,15 @@ func locked(rt Runtime, fn func() error) error {
 	return fn()
 }
 
+// lockedAdd adds the profiles under the run lock and returns them as written.
+func lockedAdd(rt Runtime, cfgPath string, nps []config.NewProfile) (added []config.NewProfile, err error) {
+	err = locked(rt, func() (err error) {
+		added, err = config.AddProfiles(cfgPath, rt.Env.Home, nps)
+		return err
+	})
+	return added, err
+}
+
 // loadForEdit reads the config for a profile command. A missing file gets a
 // pointer to `kunshi init`.
 func loadForEdit(rt Runtime, path string, stderr io.Writer, cmd string) (*config.Config, bool) {
@@ -90,11 +99,15 @@ func runInit(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
-	if err := locked(rt, func() error { return config.Create(cfgPath, rt.Env.Home, bin, chosen) }); err != nil {
+	var added []config.NewProfile
+	if err := locked(rt, func() (err error) {
+		added, err = config.Create(cfgPath, rt.Env.Home, bin, chosen)
+		return err
+	}); err != nil {
 		return fail(err)
 	}
 	fmt.Fprintf(stdout, "created %s (gentle_ai: %s)\n", cfgPath, bin)
-	report(rt, chosen, "added", stdout)
+	report(rt, added, "added", stdout)
 	if len(chosen) == 0 {
 		fmt.Fprintln(stdout, config.ErrNoProfiles)
 		return ExitOK
@@ -174,11 +187,12 @@ func runDiscover(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 	if len(chosen) == 0 {
 		return ExitOK
 	}
-	if err := locked(rt, func() error { return config.AddProfiles(cfgPath, rt.Env.Home, chosen) }); err != nil {
+	added, err := lockedAdd(rt, cfgPath, chosen)
+	if err != nil {
 		fmt.Fprintf(stderr, "profile discover: %v\n", err)
 		return ExitError
 	}
-	report(rt, chosen, "added", stdout)
+	report(rt, added, "added", stdout)
 	return ExitOK
 }
 
@@ -210,16 +224,17 @@ func runAdd(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 	}
 	np := config.NewProfile{Name: pos[0], Agent: agent, Root: root, Default: def}
 	nps := []config.NewProfile{np}
-	if err := locked(rt, func() error { return config.AddProfiles(cfgPath, rt.Env.Home, nps) }); err != nil {
+	added, err := lockedAdd(rt, cfgPath, nps)
+	if err != nil {
 		fmt.Fprintf(stderr, "profile add: %v\n", err)
 		return ExitError
 	}
-	report(rt, nps, "added", stdout)
-	switch st, err := os.Stat(nps[0].Root); {
+	report(rt, added, "added", stdout)
+	switch st, err := os.Stat(added[0].Root); {
 	case err != nil:
-		fmt.Fprintf(stderr, "warning: %s does not exist yet; the profile was added anyway (sync needs the folder)\n", nps[0].Root)
+		fmt.Fprintf(stderr, "warning: %s does not exist yet; the profile was added anyway (sync needs the folder)\n", added[0].Root)
 	case !st.IsDir():
-		fmt.Fprintf(stderr, "warning: %s is not a directory; the profile was added anyway (sync needs a folder)\n", nps[0].Root)
+		fmt.Fprintf(stderr, "warning: %s is not a directory; the profile was added anyway (sync needs a folder)\n", added[0].Root)
 	}
 	return ExitOK
 }

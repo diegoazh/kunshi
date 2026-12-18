@@ -86,33 +86,42 @@ func (c *Config) checkNew(home string, np NewProfile) error {
 // are checked first, each against the file's profiles and the ones before it;
 // nothing is written unless all pass. Comments and key order survive, the
 // file keeps its mode, and roots under home are written in "~/..." form.
-func AddProfiles(path, home string, nps []NewProfile) error {
+//
+// nps is not modified. The profiles as written (agent defaulted, root
+// expanded and cleaned) are returned, in order; use them, not nps, to report
+// what was added.
+func AddProfiles(path, home string, nps []NewProfile) ([]NewProfile, error) {
 	cfg, err := Load(path, home)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(nps) == 0 {
-		return nil
+		return nil, nil
 	}
-	for i, np := range nps {
+	resolved := make([]NewProfile, 0, len(nps))
+	for _, np := range nps {
 		np = np.resolve(home)
-		nps[i] = np
+		resolved = append(resolved, np)
 		if err := cfg.checkNew(home, np); err != nil {
-			return err
+			return nil, err
 		}
 		drv, _ := agents.Lookup(np.Agent)
 		cfg.Profiles = append(cfg.Profiles, Profile{Name: np.Name, Agent: np.Agent, Root: np.Root, Default: np.Default, Driver: drv})
 	}
-	return editFile(path, home, func(top *yaml.Node) (bool, error) {
+	err = editFile(path, home, func(top *yaml.Node) (bool, error) {
 		seq, err := profilesSeq(top)
 		if err != nil {
 			return false, err
 		}
-		for _, np := range nps {
+		for _, np := range resolved {
 			seq.Content = append(seq.Content, profileNode(np, home))
 		}
 		return true, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return resolved, nil
 }
 
 // RemoveProfile deletes the named profile from the config file. It touches
@@ -143,13 +152,17 @@ func RemoveProfile(path, home, name string) error {
 // The directory is created private to the user and so is the file, because it
 // names a program that kunshi runs. The content is validated before anything
 // is created.
-func Create(path, home, gentleAI string, nps []NewProfile) error {
+//
+// nps is not modified; the profiles as written (agent defaulted, root
+// expanded and cleaned) are returned, in order.
+func Create(path, home, gentleAI string, nps []NewProfile) ([]NewProfile, error) {
 	top := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	top.Content = append(top.Content, scalar("gentle_ai"), scalar(gentleAI))
 	seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-	for i, np := range nps {
+	resolved := make([]NewProfile, 0, len(nps))
+	for _, np := range nps {
 		np = np.resolve(home)
-		nps[i] = np
+		resolved = append(resolved, np)
 		seq.Content = append(seq.Content, profileNode(np, home))
 	}
 	if len(nps) == 0 {
@@ -159,35 +172,38 @@ func Create(path, home, gentleAI string, nps []NewProfile) error {
 	doc := &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{top}, HeadComment: "kunshi configuration. Every key is explained at\nhttps://diegoazh.github.io/kunshi/configuration"}
 	out, err := encode(doc)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	cfg, err := Parse(out, home)
 	if err != nil {
-		return fmt.Errorf("refusing to write an invalid config: %w", err)
+		return nil, fmt.Errorf("refusing to write an invalid config: %w", err)
 	}
 	// Parse checks each profile alone; the cross-profile rules of adding apply
 	// to a new config too.
 	check := &Config{GentleAI: cfg.GentleAI}
 	for _, p := range cfg.Profiles {
 		if err := check.checkNew(home, NewProfile{Name: p.Name, Agent: p.Agent, Root: p.Root, Default: p.Default}); err != nil {
-			return err
+			return nil, err
 		}
 		check.Profiles = append(check.Profiles, p)
 	}
 	if err := CheckAbsent(path); err != nil {
-		return err
+		return nil, err
 	}
 	if err := fsutil.MkdirAllPrivate(filepath.Dir(path)); err != nil {
-		return err
+		return nil, err
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := f.Write(out); err != nil {
-		return errors.Join(err, f.Close(), os.Remove(path))
+		return nil, errors.Join(err, f.Close(), os.Remove(path))
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
+	return resolved, nil
 }
 
 // CheckAbsent returns an error when something already exists at path, even a

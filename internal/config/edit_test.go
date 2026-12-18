@@ -23,7 +23,7 @@ func read(t *testing.T, p string) string {
 
 func TestAddProfilesAppendsKeepingCommentsOrderAndMode(t *testing.T) {
 	p := write(t, acceptCfg)
-	err := AddProfiles(p, h, []NewProfile{
+	_, err := AddProfiles(p, h, []NewProfile{
 		{Name: "extra", Root: filepath.Join(h, ".alpha-extra")},
 		{Name: "bee", Agent: "beta", Root: filepath.Join(h, ".beta"), Default: true},
 	})
@@ -50,7 +50,7 @@ func TestAddProfilesAppendsKeepingCommentsOrderAndMode(t *testing.T) {
 
 func TestAddProfilesDefaultsTheAgentAndExpandsTilde(t *testing.T) {
 	p := write(t, testutil.YAML("gentle_ai: /bin/ga\nprofiles: []\n"))
-	if err := AddProfiles(p, h, []NewProfile{{Name: "a", Root: "~/x/"}}); err != nil {
+	if _, err := AddProfiles(p, h, []NewProfile{{Name: "a", Root: "~/x/"}}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := Load(p, h)
@@ -69,7 +69,7 @@ func TestAddProfilesWorksOnEveryShapeOfAnEmptyProfilesKey(t *testing.T) {
 		"absent":    testutil.YAML("gentle_ai: /bin/ga\n"),
 	} {
 		p := write(t, y)
-		if err := AddProfiles(p, h, []NewProfile{{Name: "a", Root: testutil.Abs("/r")}}); err != nil {
+		if _, err := AddProfiles(p, h, []NewProfile{{Name: "a", Root: testutil.Abs("/r")}}); err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
@@ -99,7 +99,7 @@ func TestAddProfilesRefusesAndLeavesTheFileUntouched(t *testing.T) {
 	}
 	for name, tc := range cases {
 		p := write(t, cfg)
-		err := AddProfiles(p, h, []NewProfile{tc.np})
+		_, err := AddProfiles(p, h, []NewProfile{tc.np})
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err=%v want %q", name, err, tc.want)
 		}
@@ -108,16 +108,16 @@ func TestAddProfilesRefusesAndLeavesTheFileUntouched(t *testing.T) {
 		}
 	}
 	p := write(t, acceptCfg) // personal is already the alpha default
-	if err := AddProfiles(p, h, []NewProfile{{Name: "n", Root: std, Default: true}}); err == nil || !strings.Contains(err.Error(), "more than one default profile for agent alpha") {
+	if _, err := AddProfiles(p, h, []NewProfile{{Name: "n", Root: std, Default: true}}); err == nil || !strings.Contains(err.Error(), "more than one default profile for agent alpha") {
 		t.Errorf("second default: %v", err)
 	}
-	if err := AddProfiles(p, h, []NewProfile{{Name: "n", Root: testutil.Abs("/n1")}, {Name: "n", Root: testutil.Abs("/n2")}}); err == nil || !strings.Contains(err.Error(), "duplicate profile name") || read(t, p) != acceptCfg {
+	if _, err := AddProfiles(p, h, []NewProfile{{Name: "n", Root: testutil.Abs("/n1")}, {Name: "n", Root: testutil.Abs("/n2")}}); err == nil || !strings.Contains(err.Error(), "duplicate profile name") || read(t, p) != acceptCfg {
 		t.Errorf("a batch is checked as a whole and applied all or nothing: %v", err)
 	}
-	if err := AddProfiles(p, h, []NewProfile{{Name: "n1", Root: testutil.Abs("/n")}, {Name: "n2", Root: testutil.Abs("/n/")}}); err == nil || !strings.Contains(err.Error(), "already used by profile") {
+	if _, err := AddProfiles(p, h, []NewProfile{{Name: "n1", Root: testutil.Abs("/n")}, {Name: "n2", Root: testutil.Abs("/n/")}}); err == nil || !strings.Contains(err.Error(), "already used by profile") {
 		t.Errorf("batch roots: %v", err)
 	}
-	if err := AddProfiles(p, h, nil); err != nil || read(t, p) != acceptCfg {
+	if _, err := AddProfiles(p, h, nil); err != nil || read(t, p) != acceptCfg {
 		t.Errorf("nothing to add: %v", err)
 	}
 }
@@ -125,7 +125,7 @@ func TestAddProfilesRefusesAndLeavesTheFileUntouched(t *testing.T) {
 func TestAddProfilesAcceptsTheStandardRootAsDefault(t *testing.T) {
 	p := write(t, testutil.YAML("gentle_ai: /bin/ga\n"))
 	std := filepath.Join(h, ".alpha")
-	if err := AddProfiles(p, h, []NewProfile{{Name: "main", Root: "~/.alpha", Default: true}}); err != nil {
+	if _, err := AddProfiles(p, h, []NewProfile{{Name: "main", Root: "~/.alpha", Default: true}}); err != nil {
 		t.Fatal(err)
 	}
 	if c, err := Load(p, h); err != nil || !c.Profiles[0].Default || c.Profiles[0].Root != std {
@@ -135,10 +135,10 @@ func TestAddProfilesAcceptsTheStandardRootAsDefault(t *testing.T) {
 
 func TestAddProfilesReportsAMissingOrBrokenConfig(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "none.yaml")
-	if err := AddProfiles(missing, h, []NewProfile{{Name: "a", Root: testutil.Abs("/r")}}); !os.IsNotExist(err) {
+	if _, err := AddProfiles(missing, h, []NewProfile{{Name: "a", Root: testutil.Abs("/r")}}); !os.IsNotExist(err) {
 		t.Errorf("a missing config is reported as such: %v", err)
 	}
-	if err := AddProfiles(write(t, "profiles: []\n"), h, []NewProfile{{Name: "a", Root: testutil.Abs("/r")}}); err == nil || !strings.Contains(err.Error(), "gentle_ai is required") {
+	if _, err := AddProfiles(write(t, "profiles: []\n"), h, []NewProfile{{Name: "a", Root: testutil.Abs("/r")}}); err == nil || !strings.Contains(err.Error(), "gentle_ai is required") {
 		t.Errorf("an invalid config is not edited: %v", err)
 	}
 }
@@ -172,7 +172,7 @@ func TestRemoveProfileAllowsTheLastOneAndRejectsUnknown(t *testing.T) {
 	if c, err := Load(p, h); err != nil || len(c.Profiles) != 0 {
 		t.Errorf("err=%v", err)
 	}
-	if err := AddProfiles(p, h, []NewProfile{{Name: "again", Root: testutil.Abs("/r")}}); err != nil {
+	if _, err := AddProfiles(p, h, []NewProfile{{Name: "again", Root: testutil.Abs("/r")}}); err != nil {
 		t.Errorf("a config emptied by remove can be added to: %v", err)
 	}
 	if err := RemoveProfile(filepath.Join(t.TempDir(), "none"), h, "x"); !os.IsNotExist(err) {
@@ -188,7 +188,7 @@ func TestCreateWritesAPrivateConfigWithProfiles(t *testing.T) {
 	base := t.TempDir()
 	p := filepath.Join(base, "new", "kunshi", "config.yaml")
 	ga := testutil.Abs("/opt/gentle ai/bin/gentle-ai")
-	err := Create(p, h, ga, []NewProfile{{Name: "main", Agent: "alpha", Root: filepath.Join(h, ".alpha"), Default: true}})
+	_, err := Create(p, h, ga, []NewProfile{{Name: "main", Agent: "alpha", Root: filepath.Join(h, ".alpha"), Default: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestCreateWritesAPrivateConfigWithProfiles(t *testing.T) {
 
 func TestCreateAllowsZeroProfiles(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "config.yaml")
-	if err := Create(p, h, testutil.Abs("/bin/ga"), nil); err != nil {
+	if _, err := Create(p, h, testutil.Abs("/bin/ga"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if c, err := Load(p, h); err != nil || len(c.Profiles) != 0 {
@@ -220,7 +220,7 @@ func TestCreateAllowsZeroProfiles(t *testing.T) {
 
 func TestCreateNeverOverwritesAndSuggestsDiscover(t *testing.T) {
 	p := write(t, acceptCfg)
-	err := Create(p, h, testutil.Abs("/bin/ga"), nil)
+	_, err := Create(p, h, testutil.Abs("/bin/ga"), nil)
 	if err == nil || !strings.Contains(err.Error(), "already exists") || !strings.Contains(err.Error(), "kunshi profile discover") {
 		t.Errorf("err=%v", err)
 	}
@@ -232,16 +232,16 @@ func TestCreateNeverOverwritesAndSuggestsDiscover(t *testing.T) {
 func TestCreateValidatesBeforeTouchingTheDisk(t *testing.T) {
 	base := t.TempDir()
 	p := filepath.Join(base, "sub", "config.yaml")
-	if err := Create(p, h, "gentle-ai", nil); err == nil || !strings.Contains(err.Error(), "gentle_ai must be absolute") {
+	if _, err := Create(p, h, "gentle-ai", nil); err == nil || !strings.Contains(err.Error(), "gentle_ai must be absolute") {
 		t.Errorf("err=%v", err)
 	}
-	if err := Create(p, h, testutil.Abs("/bin/ga"), []NewProfile{{Name: "a", Root: "rel"}}); err == nil || !strings.Contains(err.Error(), "must be absolute") {
+	if _, err := Create(p, h, testutil.Abs("/bin/ga"), []NewProfile{{Name: "a", Root: "rel"}}); err == nil || !strings.Contains(err.Error(), "must be absolute") {
 		t.Errorf("err=%v", err)
 	}
 	if _, err := os.Stat(filepath.Join(base, "sub")); !os.IsNotExist(err) {
 		t.Errorf("nothing may be created when the config is invalid: %v", err)
 	}
-	if err := Create(p, h, testutil.Abs("/bin/ga"), []NewProfile{{Name: "a", Root: testutil.Abs("/r")}, {Name: "a", Root: testutil.Abs("/r2")}}); err == nil {
+	if _, err := Create(p, h, testutil.Abs("/bin/ga"), []NewProfile{{Name: "a", Root: testutil.Abs("/r")}, {Name: "a", Root: testutil.Abs("/r2")}}); err == nil {
 		t.Error("duplicate names are refused")
 	}
 }
@@ -251,7 +251,7 @@ func TestCreateFailsWhenTheDirectoryCannotBeMade(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(base, "file"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Create(filepath.Join(base, "file", "config.yaml"), h, testutil.Abs("/bin/ga"), nil); err == nil {
+	if _, err := Create(filepath.Join(base, "file", "config.yaml"), h, testutil.Abs("/bin/ga"), nil); err == nil {
 		t.Error("expected an error")
 	}
 }
@@ -294,7 +294,7 @@ func TestCreateReportsAFileItCannotCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(dir, 0o700)
-	if err := Create(filepath.Join(dir, "config.yaml"), h, testutil.Abs("/bin/ga"), nil); err == nil {
+	if _, err := Create(filepath.Join(dir, "config.yaml"), h, testutil.Abs("/bin/ga"), nil); err == nil {
 		t.Error("expected an error")
 	}
 }
@@ -307,7 +307,7 @@ func TestAddProfilesRejectsALinkedRootWithSyncsMessage(t *testing.T) {
 	link := filepath.Join(dir, "link")
 	testutil.DirLink(t, filepath.Join(dir, "real"), link)
 	p := write(t, acceptCfg)
-	err := AddProfiles(p, h, []NewProfile{{Name: "n", Root: link}})
+	_, err := AddProfiles(p, h, []NewProfile{{Name: "n", Root: link}})
 	kind := "symlink"
 	if runtime.GOOS == "windows" {
 		kind = "" // a junction or symlink: only the shared wording is checked below
@@ -318,7 +318,42 @@ func TestAddProfilesRejectsALinkedRootWithSyncsMessage(t *testing.T) {
 	if read(t, p) != acceptCfg {
 		t.Error("the file changed")
 	}
-	if err := Create(filepath.Join(t.TempDir(), "c.yaml"), h, testutil.Abs("/bin/ga"), []NewProfile{{Name: "n", Root: link}}); err == nil {
+	if _, err := Create(filepath.Join(t.TempDir(), "c.yaml"), h, testutil.Abs("/bin/ga"), []NewProfile{{Name: "n", Root: link}}); err == nil {
 		t.Error("a new config refuses the linked root too")
+	}
+}
+
+// The callers' slices are theirs: AddProfiles and Create return the resolved
+// profiles instead of rewriting the input.
+func TestAddProfilesAndCreateReturnTheResolvedProfilesAndLeaveTheInputAlone(t *testing.T) {
+	in := func() []NewProfile { return []NewProfile{{Name: "a", Root: "~/x/"}} }
+	want := filepath.Join(h, "x")
+
+	p := write(t, testutil.YAML("gentle_ai: /bin/ga\nprofiles: []\n"))
+	nps := in()
+	got, err := AddProfiles(p, h, nps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nps[0] != in()[0] {
+		t.Errorf("AddProfiles changed the caller's slice: %+v", nps[0])
+	}
+	if len(got) != 1 || got[0].Agent != "alpha" || got[0].Root != want {
+		t.Errorf("AddProfiles returned %+v, want agent alpha and root %s", got, want)
+	}
+
+	nps = in()
+	got, err = Create(filepath.Join(t.TempDir(), "c.yaml"), h, testutil.Abs("/bin/ga"), nps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nps[0] != in()[0] {
+		t.Errorf("Create changed the caller's slice: %+v", nps[0])
+	}
+	if len(got) != 1 || got[0].Agent != "alpha" || got[0].Root != want {
+		t.Errorf("Create returned %+v, want agent alpha and root %s", got, want)
+	}
+	if got, err := AddProfiles(p, h, nil); err != nil || len(got) != 0 {
+		t.Errorf("no profiles: got %v err %v", got, err)
 	}
 }
