@@ -39,11 +39,11 @@ kunshi init [--gentle-ai PATH] [--yes]
 Creates the config file. It fails if the file already exists and never overwrites it; to add installs to an existing config, use [`profile discover`](#profile-discover).
 
 - **gentle_ai** is the `--gentle-ai` value, else `gentle-ai` found in your `PATH`, stored as an absolute path. If neither exists, `init` stops and asks for `--gentle-ai`.
-- **Installs** are found with the rules under [profile discover](#profile-discover). For each new one `init` asks `Add <root> (<agent>) as <name>? [Y/n]` and then `Name [<name>]:`; Enter keeps the proposed name, and an invalid or taken name is asked again. `--yes` accepts every install with the proposed names. With no terminal and no `--yes`, `init` prints what it found and exits 1 without writing anything.
+- **Installs** are found with the rules under [profile discover](#profile-discover). For each new one `init` asks `Add <root> (<agent>) as <name>? [Y/n]` and then `Name [<name>]:`; Enter keeps the proposed name, and an invalid or taken name is asked again. `--yes` accepts every install with the proposed names. With no terminal (stdin is a pipe, a file or `/dev/null`) and no `--yes`, `init` prints what it found and exits 1 without writing anything.
 - A config with no profiles is valid: `init` writes one when nothing is found or you decline everything.
 - The directory and the file are created private to your user (the file names a program that kunshi runs) and start with a comment that points to the [configuration](/configuration) page.
 
-It ends by suggesting `kunshi sync --dry-run` to preview.
+When it added at least one profile, it ends by suggesting `kunshi sync --dry-run` to preview. With none, it ends by pointing you to `kunshi profile discover` or `kunshi profile add`, because `sync` refuses a config without profiles.
 
 ## profile discover
 
@@ -63,6 +63,8 @@ An install is a directory that exists, holds at least one file or folder typical
 
 Typical files and folders (any one is enough): Claude Code `CLAUDE.md`, `settings.json`, `.claude.json`, `output-styles`, `projects`, `plugins`, `sessions`; Codex `config.toml`, `AGENTS.md`, `hooks.json`, `auth.json`, `sessions`, `gentle-ai`; OpenCode `opencode.json`, `opencode.jsonc`, `tui.json`, `AGENTS.md`, `.gentle-ai-default-agent.json`, `commands`, `plugins`, `skills`. kunshi only checks that they exist; it never reads their content.
 
+`sync` accepts only real directories as roots. A candidate that is a symlink is therefore proposed as the real directory it points to (named after the link), and dropped when that directory is already listed on its own. When the real directory cannot be a profile, the candidate is skipped and `profile discover` says why.
+
 The proposed name is the folder name without its leading dot (`~/.claude-work` becomes `claude-work`), reduced to the characters a name allows and suffixed `-2`, `-3`, ... when it is taken. The agent's standard root (`~/.claude`, `~/.codex`, `~/.config/opencode`) is proposed as that agent's `default` profile, unless the agent already has one.
 
 ## profile add
@@ -71,7 +73,7 @@ The proposed name is the folder name without its leading dot (`~/.claude-work` b
 kunshi profile add NAME --root PATH [--agent AGENT] [--default]
 ```
 
-Adds one profile to the config. `--agent` is `claude-code` (the default), `codex` or `opencode`. The usual config rules apply (name characters, no duplicate name, one `default` per agent, absolute root after `~` expansion), plus two at add time: the root must not be used by another profile, and a `--default` profile must use the agent's standard root, as `sync` requires. A root under your home is written as `~/...`.
+Adds one profile to the config. `--agent` is `claude-code` (the default), `codex` or `opencode`. The usual config rules apply (name characters, no duplicate name, one `default` per agent, absolute root after `~` expansion), plus two at add time: the root must not be used by another profile, and a `--default` profile must use the agent's standard root, as `sync` requires. A root that is a symlink (or a junction on Windows) is refused with the same message `sync` gives: configure the real directory. A root under your home is written as `~/...`.
 
 If the root folder does not exist yet, a warning goes to stderr and the profile is added anyway.
 
@@ -91,7 +93,7 @@ kunshi profile remove NAME
 
 Removes the profile from the config and nothing else: not its folder, not the state directory, not its backups (they stay in the state directory). Removing the last profile is allowed; an unknown name is an error.
 
-All profile commands and `init` edit the file in place: comments and key order are kept (quoting and blank lines may be normalized), the file keeps its mode, the result is validated with the same parser as every other command before an atomic replace, and on any error the file is untouched.
+All profile commands and `init` take the same run lock as `accept` around the edit, so two of them (or a `sync`) never overwrite each other's change; a second one fails at once and names the holder. They edit the file in place: comments and key order are kept (quoting and blank lines may be normalized), the file keeps its mode, the result is validated with the same parser as every other command before an atomic replace, and on any error the file is untouched.
 
 ## sync
 
