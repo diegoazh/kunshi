@@ -9,6 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/diegoazh/kunshi/internal/fsutil"
 	"github.com/diegoazh/kunshi/internal/testutil"
 )
 
@@ -203,7 +204,12 @@ func TestCreateWritesAPrivateConfigWithProfiles(t *testing.T) {
 	if st, _ := os.Stat(p); st.Mode().Perm() != testutil.Perm(0o600) {
 		t.Errorf("file mode=%v", st.Mode())
 	}
-	if st, _ := os.Stat(filepath.Dir(p)); st.Mode().Perm() != testutil.Perm(0o700) {
+	if runtime.GOOS == "windows" {
+		// Privacy is an access list there, not mode bits.
+		if got := fsutil.ReadableByOthers(filepath.Dir(p)); got != "" {
+			t.Errorf("the config directory is readable by others: %s", got)
+		}
+	} else if st, _ := os.Stat(filepath.Dir(p)); st.Mode().Perm() != 0o700 {
 		t.Errorf("dir mode=%v", st.Mode())
 	}
 }

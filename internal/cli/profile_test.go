@@ -116,7 +116,7 @@ func TestInitFindsGentleAIInPathOrNeedsTheFlag(t *testing.T) {
 	if _, err := os.Stat(filepath.Dir(cfg)); !os.IsNotExist(err) {
 		t.Error("nothing is created when gentle-ai is unknown")
 	}
-	x.onPath = x.dir + "/bin/gentle-ai"
+	x.onPath = filepath.Join(x.dir, "bin", "gentle-ai")
 	if code, _, errOut := x.run("init", "--yes", "--config", cfg); code != ExitOK {
 		t.Fatalf("code=%d err=%q", code, errOut)
 	}
@@ -736,7 +736,11 @@ func TestProfileAddRejectsASymlinkedRootLikeSync(t *testing.T) {
 	testutil.DirLink(t, real, x.home+"/.claude-link")
 	before := x.read(x.cfg)
 	code, _, errOut := x.run("profile", "add", "link", "--root", x.home+"/.claude-link", "--config", x.cfg)
-	if code != ExitError || !strings.Contains(errOut, "profile root "+x.home+"/.claude-link is a symlink; configure the real directory") {
+	kind := "symlink"
+	if runtime.GOOS == "windows" {
+		kind = "junction" // testutil.DirLink makes a junction there
+	}
+	if code != ExitError || !strings.Contains(errOut, "profile root "+filepath.FromSlash(x.home+"/.claude-link")+" is a "+kind+"; configure the real directory") {
 		t.Errorf("code=%d err=%q", code, errOut)
 	}
 	if x.read(x.cfg) != before {

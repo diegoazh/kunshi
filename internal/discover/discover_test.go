@@ -31,7 +31,7 @@ func mk(t *testing.T, dir string, entries ...string) string {
 			t.Fatal(err)
 		}
 	}
-	return dir
+	return filepath.FromSlash(dir)
 }
 
 // find is Find without the notes.
