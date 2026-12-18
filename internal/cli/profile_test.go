@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/diegoazh/kunshi/internal/config"
+	"github.com/diegoazh/kunshi/internal/fakega"
 	"github.com/diegoazh/kunshi/internal/runlock"
 	"github.com/diegoazh/kunshi/internal/testutil"
 )
@@ -75,7 +76,7 @@ func TestInitYesWritesAPrivateConfigWithEveryInstall(t *testing.T) {
 	x.install(".codex", "config.toml")
 	x.install(".claude-old", "settings.json") // a backup-like copy is never offered
 	cfg := x.newCfg()
-	code, out, errOut := x.run("init", "--yes", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", cfg)
+	code, out, errOut := x.run("init", "--yes", "--gentle-ai", x.ga(), "--config", cfg)
 	if code != ExitOK || errOut != "" {
 		t.Fatalf("code=%d err=%q", code, errOut)
 	}
@@ -99,7 +100,7 @@ func TestInitYesWritesAPrivateConfigWithEveryInstall(t *testing.T) {
 func TestInitNeverOverwritesAnExistingConfig(t *testing.T) {
 	x := newFx(t)
 	before := x.read(x.cfg)
-	code, _, errOut := x.run("init", "--yes", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", x.cfg)
+	code, _, errOut := x.run("init", "--yes", "--gentle-ai", x.ga(), "--config", x.cfg)
 	if code != ExitError {
 		t.Errorf("code=%d", code)
 	}
@@ -129,22 +130,24 @@ func TestInitFindsGentleAIInPathOrNeedsTheFlag(t *testing.T) {
 
 func TestInitStoresARelativeGentleAIFlagAsAbsolute(t *testing.T) {
 	x := newFx(t)
+	t.Chdir(x.dir)
 	cfg := x.newCfg()
-	if code, _, errOut := x.run("init", "--yes", "--gentle-ai", "bin/gentle-ai", "--config", cfg); code != ExitOK {
+	if code, _, errOut := x.run("init", "--yes", "--gentle-ai", "bin/"+gaName, "--config", cfg); code != ExitOK {
 		t.Fatalf("code=%d err=%q", code, errOut)
 	}
-	if got := x.load(cfg).GentleAI; !filepath.IsAbs(got) || filepath.Base(got) != "gentle-ai" {
+	if got := x.load(cfg).GentleAI; !filepath.IsAbs(got) || filepath.Base(got) != gaName {
 		t.Errorf("gentle_ai=%q", got)
 	}
 }
 
 func TestInitExpandsTildeInTheGentleAIFlag(t *testing.T) {
 	x := newFx(t)
+	fakega.Install(t, filepath.Join(x.home, "bin"))
 	cfg := x.newCfg()
-	if code, _, errOut := x.run("init", "--yes", "--gentle-ai", "~/bin/ga", "--config", cfg); code != ExitOK {
+	if code, _, errOut := x.run("init", "--yes", "--gentle-ai", "~/bin/"+gaName, "--config", cfg); code != ExitOK {
 		t.Fatalf("code=%d err=%q", code, errOut)
 	}
-	if got := x.load(cfg).GentleAI; got != filepath.Join(x.home, "bin", "ga") {
+	if got := x.load(cfg).GentleAI; got != filepath.Join(x.home, "bin", gaName) {
 		t.Errorf("gentle_ai=%q", got)
 	}
 }
@@ -157,7 +160,7 @@ func TestInitAsksPerInstallOnATerminal(t *testing.T) {
 	// claude: yes, keep name; claude-work: yes, bad names first; codex: no.
 	x.stdin = "y\n\n" + "\nmy work\nclaude\nwork\n" + "n\n"
 	cfg := x.newCfg()
-	code, out, errOut := x.run("init", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", cfg)
+	code, out, errOut := x.run("init", "--gentle-ai", x.ga(), "--config", cfg)
 	if code != ExitOK {
 		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 	}
@@ -177,7 +180,7 @@ func TestInitAsksPerInstallOnATerminal(t *testing.T) {
 func TestInitNeedsYesWithoutATerminal(t *testing.T) {
 	x := newFx(t)
 	cfg := x.newCfg()
-	code, out, errOut := x.run("init", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", cfg)
+	code, out, errOut := x.run("init", "--gentle-ai", x.ga(), "--config", cfg)
 	if code != ExitError {
 		t.Errorf("code=%d", code)
 	}
@@ -194,7 +197,7 @@ func TestInitWritesAnEmptyConfigWhenNothingIsFound(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := x.newCfg()
-	code, out, errOut := x.run("init", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", cfg)
+	code, out, errOut := x.run("init", "--gentle-ai", x.ga(), "--config", cfg)
 	if code != ExitOK || errOut != "" {
 		t.Fatalf("code=%d err=%q", code, errOut)
 	}
@@ -208,7 +211,7 @@ func TestInitWritesNothingWhenTheInputEnds(t *testing.T) {
 	x := newFx(t)
 	x.tty, x.stdin = true, "" // end of input at the first question
 	cfg := x.newCfg()
-	code, _, errOut := x.run("init", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", cfg)
+	code, _, errOut := x.run("init", "--gentle-ai", x.ga(), "--config", cfg)
 	if code != ExitError || !strings.Contains(errOut, "input ended") {
 		t.Errorf("code=%d err=%q", code, errOut)
 	}
@@ -221,7 +224,7 @@ func TestInitYesDoesNotReadInput(t *testing.T) {
 	x := newFx(t)
 	x.tty, x.stdin = true, "n\nn\nn\n"
 	cfg := x.newCfg()
-	if code, out, _ := x.run("init", "--yes", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", cfg); code != ExitOK || strings.Contains(out, "[Y/n]") {
+	if code, out, _ := x.run("init", "--yes", "--gentle-ai", x.ga(), "--config", cfg); code != ExitOK || strings.Contains(out, "[Y/n]") {
 		t.Errorf("code=%d out=%s", code, out)
 	}
 	if c := x.load(cfg); !eq(names(c), "claude") {
@@ -234,7 +237,7 @@ func TestInitReportsAnUnwritableConfigLocation(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(x.dir, "afile"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, _, errOut := x.run("init", "--yes", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", filepath.Join(x.dir, "afile", "config.yaml"))
+	code, _, errOut := x.run("init", "--yes", "--gentle-ai", x.ga(), "--config", filepath.Join(x.dir, "afile", "config.yaml"))
 	if code != ExitError || !strings.HasPrefix(errOut, "init: ") {
 		t.Errorf("code=%d err=%q", code, errOut)
 	}
@@ -559,7 +562,7 @@ func TestUsageListsTheProfileCommands(t *testing.T) {
 func TestInitAndDiscoverRootsStayAbsoluteOnEveryOS(t *testing.T) {
 	x := newFx(t)
 	cfg := x.newCfg()
-	if code, _, errOut := x.run("init", "--yes", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", cfg); code != ExitOK {
+	if code, _, errOut := x.run("init", "--yes", "--gentle-ai", x.ga(), "--config", cfg); code != ExitOK {
 		t.Fatalf("code=%d err=%q", code, errOut)
 	}
 	c := x.load(cfg)
@@ -707,7 +710,7 @@ func TestFailedWritesAreReportedAndLeaveTheConfigAlone(t *testing.T) {
 	if code, _, errOut := x.run("profile", "discover", "--yes", "--config", cfg); code != ExitError || !strings.HasPrefix(errOut, "profile discover: ") {
 		t.Errorf("code=%d err=%q", code, errOut)
 	}
-	if code, _, errOut := x.run("init", "--yes", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", filepath.Join(ro, "new", "config.yaml")); code != ExitError || !strings.HasPrefix(errOut, "init: ") {
+	if code, _, errOut := x.run("init", "--yes", "--gentle-ai", x.ga(), "--config", filepath.Join(ro, "new", "config.yaml")); code != ExitError || !strings.HasPrefix(errOut, "init: ") {
 		t.Errorf("code=%d err=%q", code, errOut)
 	}
 }
@@ -764,7 +767,7 @@ func TestConfigEditsRefuseWhileAnotherRunHoldsTheLock(t *testing.T) {
 		"add":      {"profile", "add", "w", "--root", x.home + "/.claude-work", "--config", x.cfg},
 		"remove":   {"profile", "remove", "personal", "--config", x.cfg},
 		"discover": {"profile", "discover", "--yes", "--config", x.cfg},
-		"init":     {"init", "--yes", "--gentle-ai", x.dir + "/bin/gentle-ai", "--config", fresh},
+		"init":     {"init", "--yes", "--gentle-ai", x.ga(), "--config", fresh},
 	} {
 		code, _, errOut := x.run(args...)
 		if code != ExitError || !strings.Contains(errOut, "another kunshi run holds") {
@@ -889,3 +892,46 @@ func TestParseFlagsKeepsFlagsInterspersedAndTellsAValueFromTheTerminator(t *test
 		}
 	}
 }
+
+// gaName is the file name fakega.Install gives the fake gentle-ai.
+var gaName = func() string {
+	if runtime.GOOS == "windows" {
+		return "gentle-ai.exe"
+	}
+	return "gentle-ai"
+}()
+
+func TestInitRefusesAGentleAIPathThatIsNotAnExecutableFile(t *testing.T) {
+	x := newFx(t)
+	dir := filepath.Join(x.dir, "adir")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(x.dir, "plain")
+	if err := os.WriteFile(plain, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]struct{ path, want string }{
+		"missing":   {filepath.Join(x.dir, "nope", "gentle-ai"), "does not exist"},
+		"directory": {dir, "is a directory"},
+	}
+	if runtime.GOOS != "windows" {
+		cases["not executable"] = struct{ path, want string }{plain, "is not executable"}
+	}
+	for name, c := range cases {
+		cfg := filepath.Join(x.dir, strings.ReplaceAll(name, " ", "-"), "kunshi", "config.yaml")
+		code, out, errOut := x.run("init", "--yes", "--gentle-ai", c.path, "--config", cfg)
+		if code != ExitError || !strings.Contains(errOut, "--gentle-ai") || !strings.Contains(errOut, c.want) {
+			t.Errorf("%s: code=%d err=%q", name, code, errOut)
+		}
+		if out != "" {
+			t.Errorf("%s: it printed before refusing: %q", name, out)
+		}
+		if _, err := os.Stat(filepath.Dir(cfg)); !os.IsNotExist(err) {
+			t.Errorf("%s: something was created", name)
+		}
+	}
+}
+
+// ga is the fake gentle-ai newFx installed, as a user would pass it to --gentle-ai.
+func (x *fx) ga() string { return filepath.Join(x.dir, "bin", gaName) }

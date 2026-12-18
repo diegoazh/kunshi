@@ -52,7 +52,7 @@ func TestEveryNoProfilesMessageIsTheSharedOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	fresh := x.newCfg()
-	code, out, errOut := x.run("init", "--yes", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", fresh)
+	code, out, errOut := x.run("init", "--yes", "--gentle-ai", x.ga(), "--config", fresh)
 	if code != ExitOK || !strings.HasSuffix(strings.TrimSpace(out), want) {
 		t.Errorf("init: code=%d out=%q err=%q", code, out, errOut)
 	}

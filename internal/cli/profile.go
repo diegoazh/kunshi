@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -115,23 +116,42 @@ func runInit(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 }
 
 // resolveGentleAI is the --gentle-ai value, else gentle-ai from PATH, as an
-// absolute path.
+// absolute path. An explicit value must be an executable file (on Windows, an
+// existing file): the config would otherwise store a program every sync fails
+// to run. The PATH lookup already finds only executables.
 func resolveGentleAI(rt Runtime, flagValue string) (string, error) {
-	p := flagValue
-	if p != "" {
-		p = config.ExpandHome(p, rt.Env.Home)
-	} else {
-		look := rt.LookPath
-		if look == nil {
-			look = exec.LookPath
-		}
-		found, err := look("gentle-ai")
+	if flagValue != "" {
+		abs, err := filepath.Abs(config.ExpandHome(flagValue, rt.Env.Home))
 		if err != nil {
-			return "", errors.New("gentle-ai was not found in PATH; pass its location with --gentle-ai PATH")
+			return "", err
 		}
-		p = found
+		return abs, checkExecutable(abs)
 	}
-	return filepath.Abs(p)
+	look := rt.LookPath
+	if look == nil {
+		look = exec.LookPath
+	}
+	found, err := look("gentle-ai")
+	if err != nil {
+		return "", errors.New("gentle-ai was not found in PATH; pass its location with --gentle-ai PATH")
+	}
+	return filepath.Abs(found)
+}
+
+// checkExecutable refuses a --gentle-ai path that cannot be run.
+func checkExecutable(path string) error {
+	st, err := os.Stat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("--gentle-ai %s does not exist", path)
+	case err != nil:
+		return fmt.Errorf("--gentle-ai %s: %v", path, err)
+	case st.IsDir():
+		return fmt.Errorf("--gentle-ai %s is a directory, not the gentle-ai binary", path)
+	case runtime.GOOS != "windows" && st.Mode().Perm()&0o111 == 0:
+		return fmt.Errorf("--gentle-ai %s is not executable", path)
+	}
+	return nil
 }
 
 func runProfile(rt Runtime, rest []string, stdout, stderr io.Writer) int {
