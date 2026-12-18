@@ -797,7 +797,37 @@ func TestParallelAddsNeverLoseAnUpdate(t *testing.T) {
 			reported++
 		}
 	}
+	// Whoever takes the lock first cannot be refused, so at least one add
+	// succeeds; the others either succeed in turn or report the lock.
+	if reported == 0 {
+		t.Error("no add succeeded")
+	}
 	if got := len(x.load(x.cfg).Profiles) - 1; got != reported {
 		t.Errorf("%d runs reported success but %d profiles were added", reported, got)
+	}
+}
+
+func TestAnEditRefusedByTheLockSucceedsOnceTheLockIsReleased(t *testing.T) {
+	x := newFx(t)
+	root := x.home + "/.claude-work"
+	args := []string{"profile", "add", "w", "--root", root, "--config", x.cfg}
+	lock, err := runlock.Acquire(x.dir + "/state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := x.read(x.cfg)
+	code, _, errOut := x.run(args...)
+	if code != ExitError || !strings.Contains(errOut, "another kunshi run holds") {
+		t.Errorf("held: code=%d err=%q", code, errOut)
+	}
+	if x.read(x.cfg) != before {
+		t.Error("the refused edit changed the config")
+	}
+	lock.Release()
+	if code, _, errOut := x.run(args...); code != ExitOK {
+		t.Fatalf("after release: code=%d err=%q", code, errOut)
+	}
+	if got := names(x.load(x.cfg)); !eq(got, "personal", "w") {
+		t.Errorf("profiles=%v", got)
 	}
 }
