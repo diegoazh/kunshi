@@ -38,6 +38,9 @@ func HomeForm(root, home string) string {
 	return "~/" + filepath.ToSlash(root[len(home)+1:])
 }
 
+// ExpandHome replaces a leading "~" in p with home, like the loader does.
+func ExpandHome(p, home string) string { return expand(p, home) }
+
 // resolve fills the agent and expands and cleans the root.
 func (np NewProfile) resolve(home string) NewProfile {
 	if np.Agent == "" {
@@ -167,9 +170,7 @@ func Create(path, home, gentleAI string, nps []NewProfile) error {
 		}
 		check.Profiles = append(check.Profiles, p)
 	}
-	if _, err := os.Lstat(path); err == nil {
-		return fmt.Errorf("%s already exists; kunshi init never overwrites it (to add installs to it, run `kunshi profile discover`)", path)
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if err := CheckAbsent(path); err != nil {
 		return err
 	}
 	if err := fsutil.MkdirAllPrivate(filepath.Dir(path)); err != nil {
@@ -183,6 +184,19 @@ func Create(path, home, gentleAI string, nps []NewProfile) error {
 		return errors.Join(err, f.Close(), os.Remove(path))
 	}
 	return f.Close()
+}
+
+// CheckAbsent returns an error when something already exists at path, even a
+// broken link: init never overwrites.
+func CheckAbsent(path string) error {
+	_, err := os.Lstat(path)
+	switch {
+	case err == nil:
+		return fmt.Errorf("%s already exists; kunshi init never overwrites it (to add installs to it, run `kunshi profile discover`)", path)
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	}
+	return err
 }
 
 // profilesSeq returns the profiles list of the top-level mapping, creating it

@@ -1,0 +1,700 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/diegoazh/kunshi/internal/config"
+	"github.com/diegoazh/kunshi/internal/testutil"
+)
+
+// install makes a fake agent install under the fake HOME.
+func (x *fx) install(rel, marker string) string {
+	x.t.Helper()
+	d := filepath.Join(x.home, filepath.FromSlash(rel))
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		x.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d, marker), nil, 0o644); err != nil {
+		x.t.Fatal(err)
+	}
+	return d
+}
+
+func (x *fx) read(p string) string {
+	x.t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	return string(b)
+}
+
+func (x *fx) load(p string) *config.Config {
+	x.t.Helper()
+	c, err := config.Load(p, x.home)
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	return c
+}
+
+// newCfg is a config path that does not exist yet, in a directory that does not either.
+func (x *fx) newCfg() string { return filepath.Join(x.dir, "fresh", "kunshi", "config.yaml") }
+
+func names(c *config.Config) []string {
+	var n []string
+	for _, p := range c.Profiles {
+		n = append(n, p.Name)
+	}
+	return n
+}
+
+func eq(a []string, b ...string) bool { return strings.Join(a, ",") == strings.Join(b, ",") }
+
+func has(t *testing.T, what, s string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(s, w) {
+			t.Errorf("%s lacks %q:\n%s", what, w, s)
+		}
+	}
+}
+
+func TestInitYesWritesAPrivateConfigWithEveryInstall(t *testing.T) {
+	x := newFx(t)
+	x.install(".claude-work", "settings.json")
+	x.install(".codex", "config.toml")
+	x.install(".claude-old", "settings.json") // a backup-like copy is never offered
+	cfg := x.newCfg()
+	code, out, errOut := x.run("init", "--yes", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", cfg)
+	if code != ExitOK || errOut != "" {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	c := x.load(cfg)
+	if !eq(names(c), "claude", "claude-work", "codex") || !c.Profiles[0].Default || c.Profiles[1].Default || !c.Profiles[2].Default {
+		t.Errorf("profiles=%+v", c.Profiles)
+	}
+	raw := x.read(cfg)
+	has(t, "config", raw, "https://diegoazh.github.io/kunshi/configuration", "root: ~/.claude\n", "root: ~/.claude-work\n", "root: ~/.codex\n")
+	has(t, "stdout", out, cfg, "kunshi sync --dry-run")
+	if runtime.GOOS != "windows" {
+		if st, _ := os.Stat(cfg); st.Mode().Perm() != 0o600 {
+			t.Errorf("file mode %v", st.Mode())
+		}
+		if st, _ := os.Stat(filepath.Dir(cfg)); st.Mode().Perm() != 0o700 {
+			t.Errorf("dir mode %v", st.Mode())
+		}
+	}
+}
+
+func TestInitNeverOverwritesAnExistingConfig(t *testing.T) {
+	x := newFx(t)
+	before := x.read(x.cfg)
+	code, _, errOut := x.run("init", "--yes", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", x.cfg)
+	if code != ExitError {
+		t.Errorf("code=%d", code)
+	}
+	has(t, "stderr", errOut, "already exists", "kunshi profile discover")
+	if x.read(x.cfg) != before {
+		t.Error("the config changed")
+	}
+}
+
+func TestInitFindsGentleAIInPathOrNeedsTheFlag(t *testing.T) {
+	x := newFx(t)
+	cfg := x.newCfg()
+	if code, _, errOut := x.run("init", "--yes", "--config", cfg); code != ExitError || !strings.Contains(errOut, "--gentle-ai") {
+		t.Errorf("code=%d err=%q", code, errOut)
+	}
+	if _, err := os.Stat(filepath.Dir(cfg)); !os.IsNotExist(err) {
+		t.Error("nothing is created when gentle-ai is unknown")
+	}
+	x.onPath = x.dir + "/bin/gentle-ai"
+	if code, _, errOut := x.run("init", "--yes", "--config", cfg); code != ExitOK {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	if got := x.load(cfg).GentleAI; got != x.onPath {
+		t.Errorf("gentle_ai=%q", got)
+	}
+}
+
+func TestInitStoresARelativeGentleAIFlagAsAbsolute(t *testing.T) {
+	x := newFx(t)
+	cfg := x.newCfg()
+	if code, _, errOut := x.run("init", "--yes", "--gentle-ai", "bin/gentle-ai", "--config", cfg); code != ExitOK {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	if got := x.load(cfg).GentleAI; !filepath.IsAbs(got) || filepath.Base(got) != "gentle-ai" {
+		t.Errorf("gentle_ai=%q", got)
+	}
+}
+
+func TestInitExpandsTildeInTheGentleAIFlag(t *testing.T) {
+	x := newFx(t)
+	cfg := x.newCfg()
+	if code, _, errOut := x.run("init", "--yes", "--gentle-ai", "~/bin/ga", "--config", cfg); code != ExitOK {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	if got := x.load(cfg).GentleAI; got != filepath.Join(x.home, "bin", "ga") {
+		t.Errorf("gentle_ai=%q", got)
+	}
+}
+
+func TestInitAsksPerInstallOnATerminal(t *testing.T) {
+	x := newFx(t)
+	x.install(".claude-work", "settings.json")
+	x.install(".codex", "config.toml")
+	x.tty = true
+	// claude: yes, keep name; claude-work: yes, bad names first; codex: no.
+	x.stdin = "y\n\n" + "\nmy work\nclaude\nwork\n" + "n\n"
+	cfg := x.newCfg()
+	code, out, errOut := x.run("init", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", cfg)
+	if code != ExitOK {
+		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+	}
+	has(t, "stdout", out,
+		"Add ~/.claude (claude-code) as claude? [Y/n] ", "Name [claude]: ",
+		"Add ~/.claude-work (claude-code) as claude-work? [Y/n] ", "Name [claude-work]: ",
+		"Add ~/.codex (codex) as codex? [Y/n] ")
+	if strings.Count(out, "Name [claude-work]: ") != 3 {
+		t.Errorf("an invalid or taken name is asked again (3 questions):\n%s", out)
+	}
+	has(t, "stdout", out, `invalid name "my work"`, `name "claude" is already taken`)
+	if c := x.load(cfg); !eq(names(c), "claude", "work") {
+		t.Errorf("profiles=%v", names(c))
+	}
+}
+
+func TestInitNeedsYesWithoutATerminal(t *testing.T) {
+	x := newFx(t)
+	cfg := x.newCfg()
+	code, out, errOut := x.run("init", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", cfg)
+	if code != ExitError {
+		t.Errorf("code=%d", code)
+	}
+	has(t, "stdout", out, "~/.claude", "claude-code")
+	has(t, "stderr", errOut, "--yes", "terminal")
+	if _, err := os.Stat(cfg); !os.IsNotExist(err) {
+		t.Error("nothing is written without confirmation")
+	}
+}
+
+func TestInitWritesAnEmptyConfigWhenNothingIsFound(t *testing.T) {
+	x := newFx(t)
+	if err := os.RemoveAll(x.home); err != nil {
+		t.Fatal(err)
+	}
+	cfg := x.newCfg()
+	code, out, errOut := x.run("init", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", cfg)
+	if code != ExitOK || errOut != "" {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	has(t, "stdout", out, "no agent installs found", "kunshi profile add")
+	if c := x.load(cfg); len(c.Profiles) != 0 {
+		t.Errorf("profiles=%v", c.Profiles)
+	}
+}
+
+func TestInitWritesNothingWhenTheInputEnds(t *testing.T) {
+	x := newFx(t)
+	x.tty, x.stdin = true, "" // end of input at the first question
+	cfg := x.newCfg()
+	code, _, errOut := x.run("init", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", cfg)
+	if code != ExitError || !strings.Contains(errOut, "input ended") {
+		t.Errorf("code=%d err=%q", code, errOut)
+	}
+	if _, err := os.Stat(cfg); !os.IsNotExist(err) {
+		t.Error("nothing is written")
+	}
+}
+
+func TestInitYesDoesNotReadInput(t *testing.T) {
+	x := newFx(t)
+	x.tty, x.stdin = true, "n\nn\nn\n"
+	cfg := x.newCfg()
+	if code, out, _ := x.run("init", "--yes", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", cfg); code != ExitOK || strings.Contains(out, "[Y/n]") {
+		t.Errorf("code=%d out=%s", code, out)
+	}
+	if c := x.load(cfg); !eq(names(c), "claude") {
+		t.Errorf("profiles=%v", names(c))
+	}
+}
+
+func TestInitReportsAnUnwritableConfigLocation(t *testing.T) {
+	x := newFx(t)
+	if err := os.WriteFile(filepath.Join(x.dir, "afile"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := x.run("init", "--yes", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", filepath.Join(x.dir, "afile", "config.yaml"))
+	if code != ExitError || !strings.HasPrefix(errOut, "init: ") {
+		t.Errorf("code=%d err=%q", code, errOut)
+	}
+}
+
+func TestDiscoverNeedsAConfig(t *testing.T) {
+	x := newFx(t)
+	code, _, errOut := x.run("profile", "discover", "--yes", "--config", x.newCfg())
+	if code != ExitError {
+		t.Errorf("code=%d", code)
+	}
+	has(t, "stderr", errOut, "kunshi init")
+}
+
+func TestDiscoverListsAndAddsOnlyNewInstalls(t *testing.T) {
+	x := newFx(t)
+	x.install(".claude-work", "settings.json")
+	x.install(".codex", "config.toml")
+	before := x.read(x.cfg)
+	code, out, errOut := x.run("profile", "discover", "--yes", "--config", x.cfg)
+	if code != ExitOK || errOut != "" {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	has(t, "stdout", out, "~/.claude (claude-code): already configured as personal", "~/.claude-work (claude-code): new", "added claude-work")
+	c := x.load(x.cfg)
+	if !eq(names(c), "personal", "claude-work", "codex") {
+		t.Fatalf("profiles=%v", names(c))
+	}
+	if c.Profiles[1].Default || !c.Profiles[2].Default {
+		t.Errorf("only codex gets a default: %+v", c.Profiles)
+	}
+	if raw := x.read(x.cfg); !strings.HasPrefix(raw, "gentle_ai: ") || !strings.Contains(raw, "  - name: personal\n") || !strings.Contains(raw, "keep_blocks: [core]") || len(raw) <= len(before) {
+		t.Errorf("the existing profile must be kept, new ones appended:\n%s", raw)
+	}
+}
+
+func TestDiscoverWithNothingNewChangesNothing(t *testing.T) {
+	x := newFx(t)
+	before := x.read(x.cfg)
+	code, out, _ := x.run("profile", "discover", "--config", x.cfg) // not a terminal, no --yes: nothing to ask
+	if code != ExitOK {
+		t.Errorf("code=%d", code)
+	}
+	has(t, "stdout", out, "already configured as personal", "nothing new")
+	if x.read(x.cfg) != before {
+		t.Error("the config changed")
+	}
+}
+
+func TestDiscoverNeedsYesWithoutATerminal(t *testing.T) {
+	x := newFx(t)
+	x.install(".claude-work", "settings.json")
+	before := x.read(x.cfg)
+	code, out, errOut := x.run("profile", "discover", "--config", x.cfg)
+	if code != ExitError {
+		t.Errorf("code=%d", code)
+	}
+	has(t, "stdout", out, "~/.claude-work (claude-code): new")
+	has(t, "stderr", errOut, "--yes", "kunshi profile add")
+	if x.read(x.cfg) != before {
+		t.Error("nothing is written without confirmation")
+	}
+}
+
+func TestDiscoverAsksAndRefusesTakenNames(t *testing.T) {
+	x := newFx(t)
+	x.install(".claude-work", "settings.json")
+	x.install(".claude-play", "settings.json")
+	x.tty = true
+	// claude-play comes first (sorted); take the name "personal" then a free one; decline the other.
+	x.stdin = "y\npersonal\nplay\nn\n"
+	code, out, errOut := x.run("profile", "discover", "--config", x.cfg)
+	if code != ExitOK {
+		t.Fatalf("code=%d err=%q out=%s", code, errOut, out)
+	}
+	has(t, "stdout", out, `name "personal" is already taken`)
+	if c := x.load(x.cfg); !eq(names(c), "personal", "play") {
+		t.Errorf("profiles=%v", names(c))
+	}
+}
+
+func TestDiscoverReAsksAnUnclearAnswer(t *testing.T) {
+	x := newFx(t)
+	x.install(".claude-work", "settings.json")
+	x.tty, x.stdin = true, "maybe\nYES\n\n"
+	if code, out, _ := x.run("profile", "discover", "--config", x.cfg); code != ExitOK || !strings.Contains(out, "please answer y or n") {
+		t.Errorf("code=%d out=%s", code, out)
+	}
+	if c := x.load(x.cfg); !eq(names(c), "personal", "claude-work") {
+		t.Errorf("profiles=%v", names(c))
+	}
+}
+
+func TestDiscoverReportsAConfigItCannotEdit(t *testing.T) {
+	x := newFx(t)
+	x.install(".claude-work", "settings.json")
+	bad := filepath.Join(x.dir, "bad.yaml")
+	if err := os.WriteFile(bad, []byte("gentle_ai: relative\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := x.run("profile", "discover", "--yes", "--config", bad); code != ExitError || !strings.Contains(errOut, "config:") {
+		t.Errorf("code=%d err=%q", code, errOut)
+	}
+}
+
+func TestProfileAddWritesTheProfileInHomeForm(t *testing.T) {
+	x := newFx(t)
+	root := filepath.Join(x.home, ".claude-work")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := x.run("profile", "add", "work", "--root", root, "--config", x.cfg)
+	if code != ExitOK || errOut != "" {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	has(t, "stdout", out, "added work (claude-code) ~/.claude-work")
+	has(t, "config", x.read(x.cfg), "name: work\n    agent: claude-code\n    root: ~/.claude-work\n")
+	c := x.load(x.cfg)
+	if c.Profiles[1].Agent != "claude-code" || c.Profiles[1].Default {
+		t.Errorf("%+v", c.Profiles[1])
+	}
+}
+
+func TestProfileAddTakesFlagsBeforeTheName(t *testing.T) {
+	x := newFx(t)
+	root := filepath.Join(x.home, ".codex")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := x.run("profile", "add", "--root", root, "--agent", "codex", "--default", "main-codex", "--config", x.cfg)
+	if code != ExitOK {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	if p := x.load(x.cfg).Profiles[1]; p.Name != "main-codex" || p.Agent != "codex" || !p.Default {
+		t.Errorf("%+v", p)
+	}
+}
+
+func TestProfileAddWarnsAboutAMissingRootButAddsIt(t *testing.T) {
+	x := newFx(t)
+	root := filepath.Join(x.home, ".claude-later")
+	code, _, errOut := x.run("profile", "add", "later", "--root", root, "--config", x.cfg)
+	if code != ExitOK {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	has(t, "stderr", errOut, "warning:", "does not exist")
+	if c := x.load(x.cfg); !eq(names(c), "personal", "later") {
+		t.Errorf("profiles=%v", names(c))
+	}
+	file := filepath.Join(x.home, "afile")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := x.run("profile", "add", "odd", "--root", file, "--config", x.cfg); code != ExitOK || !strings.Contains(errOut, "not a directory") {
+		t.Errorf("code=%d err=%q", code, errOut)
+	}
+}
+
+func TestProfileAddRefusesBadInput(t *testing.T) {
+	x := newFx(t)
+	before := x.read(x.cfg)
+	home := x.home
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"no name":          {[]string{"--root", home + "/r"}, "NAME"},
+		"two names":        {[]string{"a", "b", "--root", home + "/r"}, "unexpected argument"},
+		"no root":          {[]string{"a"}, "--root"},
+		"bad name":         {[]string{"a b", "--root", home + "/r"}, "invalid profile name"},
+		"duplicate name":   {[]string{"personal", "--root", home + "/r"}, "duplicate profile name"},
+		"relative root":    {[]string{"a", "--root", "rel/dir"}, "must be absolute"},
+		"unknown agent":    {[]string{"a", "--agent", "gamma", "--root", home + "/r"}, `unknown agent "gamma"`},
+		"root in use":      {[]string{"a", "--root", home + "/.claude"}, `already used by profile "personal"`},
+		"default off root": {[]string{"a", "--agent", "codex", "--default", "--root", home + "/other"}, "default codex profile root must be " + filepath.Join(home, ".codex")},
+		"second default":   {[]string{"a", "--default", "--root", home + "/.claude-x"}, "more than one default profile for agent claude-code"},
+		"unknown flag":     {[]string{"a", "--nope"}, "flag provided but not defined"},
+	} {
+		code, out, errOut := x.run(append([]string{"profile", "add"}, append(tc.args, "--config", x.cfg)...)...)
+		if code != ExitError || out != "" || !strings.Contains(errOut, tc.want) {
+			t.Errorf("%s: code=%d out=%q err=%q", name, code, out, errOut)
+		}
+		if x.read(x.cfg) != before {
+			t.Errorf("%s: the config changed", name)
+		}
+	}
+}
+
+func TestProfileAddNeedsAConfig(t *testing.T) {
+	x := newFx(t)
+	code, _, errOut := x.run("profile", "add", "a", "--root", x.home+"/r", "--config", x.newCfg())
+	if code != ExitError || !strings.Contains(errOut, "kunshi init") {
+		t.Errorf("code=%d err=%q", code, errOut)
+	}
+}
+
+func TestProfileListPrintsAColumnTable(t *testing.T) {
+	x := newFx(t)
+	if code, _, _ := x.run("profile", "add", "work", "--root", x.home+"/.claude-work", "--config", x.cfg); code != ExitOK {
+		t.Fatal(code)
+	}
+	code, out, _ := x.run("profile", "list", "--config", x.cfg)
+	if code != ExitOK {
+		t.Fatalf("code=%d", code)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("out=%q", out)
+	}
+	for i, want := range [][]string{{"NAME", "AGENT", "ROOT", "DEFAULT"}, {"personal", "claude-code", "~/.claude", "yes"}, {"work", "claude-code", "~/.claude-work", "-"}} {
+		if got := strings.Fields(lines[i]); strings.Join(got, " ") != strings.Join(want, " ") {
+			t.Errorf("line %d: %v want %v", i, got, want)
+		}
+	}
+}
+
+func TestProfileListWithoutProfilesSuggestsHowToAddOne(t *testing.T) {
+	x := newFx(t)
+	if code, _, _ := x.run("profile", "remove", "personal", "--config", x.cfg); code != ExitOK {
+		t.Fatal(code)
+	}
+	code, out, _ := x.run("profile", "list", "--config", x.cfg)
+	if code != ExitOK {
+		t.Errorf("code=%d", code)
+	}
+	has(t, "stdout", out, "no profiles configured", "kunshi profile discover", "kunshi profile add")
+}
+
+func TestProfileRemoveChangesTheConfigOnly(t *testing.T) {
+	x := newFx(t)
+	root := x.home + "/.claude"
+	state := x.dir + "/state/backups/personal"
+	if err := os.MkdirAll(state, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := x.run("profile", "remove", "personal", "--config", x.cfg)
+	if code != ExitOK || errOut != "" {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	has(t, "stdout", out, "removed profile personal", "backups stay", x.dir+"/state")
+	if c := x.load(x.cfg); len(c.Profiles) != 0 {
+		t.Errorf("profiles=%v", c.Profiles)
+	}
+	if x.md() != "old\n" {
+		t.Error("the profile's folder was touched")
+	}
+	if _, err := os.Stat(state); err != nil {
+		t.Error("the state directory was touched")
+	}
+	_ = root
+}
+
+func TestProfileRemoveRefusesAnUnknownNameOrMissingArgument(t *testing.T) {
+	x := newFx(t)
+	before := x.read(x.cfg)
+	for _, args := range [][]string{{"ghost"}, {}, {"a", "b"}} {
+		code, _, errOut := x.run(append([]string{"profile", "remove"}, append(args, "--config", x.cfg)...)...)
+		if code != ExitError || errOut == "" {
+			t.Errorf("%v: code=%d err=%q", args, code, errOut)
+		}
+	}
+	if _, _, errOut := x.run("profile", "remove", "ghost", "--config", x.cfg); !strings.Contains(errOut, `unknown profile "ghost"`) {
+		t.Errorf("err=%q", errOut)
+	}
+	if x.read(x.cfg) != before {
+		t.Error("the config changed")
+	}
+}
+
+func TestProfileActionsAndHelp(t *testing.T) {
+	x := newFx(t)
+	for _, args := range [][]string{{"profile"}, {"profile", "bogus"}} {
+		code, _, errOut := x.run(args...)
+		if code != ExitError {
+			t.Errorf("%v: code=%d", args, code)
+		}
+		has(t, "stderr", errOut, "discover", "add", "list", "remove")
+	}
+	for _, args := range [][]string{{"profile", "-h"}, {"profile", "help"}} {
+		if code, out, _ := x.run(args...); code != ExitOK {
+			t.Errorf("%v: code=%d", args, code)
+		} else {
+			has(t, "stdout", out, "discover", "add", "list", "remove")
+		}
+	}
+	for args, want := range map[string]string{
+		"init":             "-gentle-ai",
+		"profile discover": "-yes",
+		"profile add":      "-root",
+		"profile list":     "-config",
+		"profile remove":   "-config",
+	} {
+		code, out, _ := x.run(append(strings.Fields(args), "-h")...)
+		if code != ExitOK || !strings.Contains(out, "usage of "+args+":") || !strings.Contains(out, want) {
+			t.Errorf("%s -h: code=%d out=%q", args, code, out)
+		}
+	}
+	if code, out, _ := x.run("profile", "add", "-h"); code != ExitOK {
+		t.Error(code)
+	} else {
+		has(t, "profile add -h", out, "claude-code, codex, opencode", "-agent", "-default")
+	}
+	if code, _, errOut := x.run("profile", "list", "extra", "--config", x.cfg); code != ExitError || !strings.Contains(errOut, "unexpected argument") {
+		t.Errorf("code=%d err=%q", code, errOut)
+	}
+}
+
+func TestUsageListsTheProfileCommands(t *testing.T) {
+	x := newFx(t)
+	code, out, _ := x.run("help")
+	if code != ExitOK {
+		t.Fatal(code)
+	}
+	has(t, "usage", out,
+		"kunshi init [--gentle-ai PATH] [--yes] [--config PATH]",
+		"kunshi profile discover [--yes] [--config PATH]",
+		"kunshi profile add NAME --root PATH [--agent AGENT] [--default] [--config PATH]",
+		"kunshi profile list [--config PATH]",
+		"kunshi profile remove NAME [--config PATH]")
+}
+
+func TestInitAndDiscoverRootsStayAbsoluteOnEveryOS(t *testing.T) {
+	x := newFx(t)
+	cfg := x.newCfg()
+	if code, _, errOut := x.run("init", "--yes", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", cfg); code != ExitOK {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	c := x.load(cfg)
+	if want := testutil.Slash(filepath.Join(x.home, ".claude")); testutil.Slash(c.Profiles[0].Root) != want {
+		t.Errorf("root=%q", c.Profiles[0].Root)
+	}
+}
+
+func TestIsTerminalTellsADeviceFromAPipeAndAFile(t *testing.T) {
+	dev, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	if !isTerminal(dev) {
+		t.Error("a character device counts as a terminal")
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	if isTerminal(r) {
+		t.Error("a pipe is not a terminal")
+	}
+	f, err := os.Open(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if isTerminal(f) {
+		t.Error("a file is not a terminal")
+	}
+	f.Close()
+	if isTerminal(f) {
+		t.Error("a closed file is not a terminal")
+	}
+}
+
+func TestDefaultRuntimeWiresTheProcessStreams(t *testing.T) {
+	rt, err := DefaultRuntime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rt.Stdin != os.Stdin || rt.StdinIsTerminal == nil || rt.LookPath == nil {
+		t.Errorf("%+v", rt)
+	}
+	rt.StdinIsTerminal() // must not panic, whatever the test runner's stdin is
+}
+
+func TestResolveGentleAIUsesExecLookPathByDefault(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if _, err := resolveGentleAI(Runtime{}, ""); err == nil || !strings.Contains(err.Error(), "--gentle-ai") {
+		t.Errorf("err=%v", err)
+	}
+}
+
+func TestProfileCommandsRejectStrayArguments(t *testing.T) {
+	x := newFx(t)
+	for _, args := range [][]string{{"init", "extra"}, {"profile", "discover", "extra"}} {
+		if code, _, errOut := x.run(append(args, "--config", x.cfg)...); code != ExitError || !strings.Contains(errOut, `unexpected argument "extra"`) {
+			t.Errorf("%v: code=%d err=%q", args, code, errOut)
+		}
+	}
+}
+
+func TestRemoveAndListPointToInitWhenThereIsNoConfig(t *testing.T) {
+	x := newFx(t)
+	for _, args := range [][]string{{"profile", "remove", "a"}, {"profile", "list"}} {
+		code, _, errOut := x.run(append(args, "--config", x.newCfg())...)
+		if code != ExitError || !strings.Contains(errOut, "kunshi init") {
+			t.Errorf("%v: code=%d err=%q", args, code, errOut)
+		}
+	}
+}
+
+func TestDiscoverProposesAFreshNameWhenTheUserTookIt(t *testing.T) {
+	x := newFx(t)
+	x.install(".claude-work", "settings.json")
+	x.install(".claude-play", "settings.json")
+	x.tty = true
+	x.stdin = "y\nclaude-work\ny\n\n" // play is asked first and renamed to the name proposed for work
+	code, out, errOut := x.run("profile", "discover", "--config", x.cfg)
+	if code != ExitOK {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	has(t, "stdout", out, "~/.claude-work (claude-code) as claude-work-2? [Y/n]")
+	if c := x.load(x.cfg); !eq(names(c), "personal", "claude-work", "claude-work-2") {
+		t.Errorf("profiles=%v", names(c))
+	}
+}
+
+func TestInputEndingAtTheNameQuestionWritesNothing(t *testing.T) {
+	x := newFx(t)
+	x.install(".claude-work", "settings.json")
+	x.tty, x.stdin = true, "y\n"
+	before := x.read(x.cfg)
+	if code, _, errOut := x.run("profile", "discover", "--config", x.cfg); code != ExitError || !strings.Contains(errOut, "input ended") {
+		t.Errorf("code=%d err=%q", code, errOut)
+	}
+	if x.read(x.cfg) != before {
+		t.Error("the config changed")
+	}
+}
+
+func TestAnAnswerWithoutFinalNewlineIsStillAnAnswer(t *testing.T) {
+	x := newFx(t)
+	x.install(".claude-work", "settings.json")
+	x.tty, x.stdin = true, "y\nbench"
+	if code, _, errOut := x.run("profile", "discover", "--config", x.cfg); code != ExitOK {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	if c := x.load(x.cfg); !eq(names(c), "personal", "bench") {
+		t.Errorf("profiles=%v", names(c))
+	}
+}
+
+func TestFailedWritesAreReportedAndLeaveTheConfigAlone(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory this user cannot write to")
+	}
+	x := newFx(t)
+	x.install(".claude-work", "settings.json")
+	ro := filepath.Join(x.dir, "ro")
+	if err := os.MkdirAll(ro, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(ro, "config.yaml")
+	if err := os.WriteFile(cfg, []byte(x.read(x.cfg)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(ro, 0o755)
+	if code, _, errOut := x.run("profile", "discover", "--yes", "--config", cfg); code != ExitError || !strings.HasPrefix(errOut, "profile discover: ") {
+		t.Errorf("code=%d err=%q", code, errOut)
+	}
+	if code, _, errOut := x.run("init", "--yes", "--gentle-ai", x.dir+"/bin/gentle-ai", "--config", filepath.Join(ro, "new", "config.yaml")); code != ExitError || !strings.HasPrefix(errOut, "init: ") {
+		t.Errorf("code=%d err=%q", code, errOut)
+	}
+}
