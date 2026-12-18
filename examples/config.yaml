@@ -1,0 +1,60 @@
+# kunshi example configuration.
+# Copy to ~/.config/kunshi/config.yaml (or pass --config PATH) and edit.
+# Unknown keys are an error.
+
+# Path to your gentle-ai binary (the stock, upstream one).
+gentle_ai: /usr/local/bin/gentle-ai
+
+# MCP servers that an enabled plugin already provides (server -> plugin id).
+# Used by drop_mcp_duplicated_by_plugins. Optional.
+mcp_plugin_map:
+  engram: engram@engram
+
+profiles:
+  # Exactly one profile is the default; its root must be ~/.claude.
+  - name: main
+    root: ~/.claude
+    default: true
+    post_rules:
+      claude_md:
+        # Every marker block of CLAUDE.md (top-level or nested) must be listed
+        # in exactly one of keep_blocks / drop_blocks. A block in neither list is
+        # held out of the file and the run ends with needs_review (exit 2).
+        keep_blocks:
+          - my-rules:core                   # your own block, never touched by gentle-ai
+          - gentle-ai:engram-protocol
+        drop_blocks:
+          - gentle-ai:persona
+          - gentle-ai:orchestrator
+        # Block written first in the file. Must be one of keep_blocks.
+        first_block: my-rules:core
+      # Value written to settings.json "outputStyle".
+      output_style: Concise
+      # Remove MCP servers that an enabled plugin already provides (see mcp_plugin_map).
+      drop_mcp_duplicated_by_plugins: true
+
+      # Optional: regenerate a local review-rules file from the upstream
+      # orchestrator block on every sync. Uncomment and adapt; see the README
+      # and examples/templates/native-review.md.
+      # native_review:
+      #   target: ~/.claude/rules/native-review.md       # file to (re)write
+      #   template: ~/.config/kunshi/templates/native-review.md
+      #   source_block: gentle-ai:orchestrator           # block read from the unfiltered CLAUDE.md
+      #   # Sections you adapted locally. The hash is of the upstream text they were
+      #   # adapted from; `kunshi accept` records it for you.
+      #   adapted_sections:
+      #     - heading: Entry rule
+      #       upstream_sha256: "<sha256 of the upstream section>"
+      #   # Upstream headings deliberately not imported. A heading that is
+      #   # imported, adapted or listed here nowhere ends the run with needs_review.
+      #   ignored_upstream_sections:
+      #     - Safety
+      #   # Imported (verbatim) sections must not contain these phrases.
+      #   forbidden_phrases:
+      #     - some phrase that contradicts your own rules
+
+  # Any other Claude config root is an extra profile.
+  - name: work
+    root: ~/.claude-work
+    post_rules:
+      output_style: Neutral

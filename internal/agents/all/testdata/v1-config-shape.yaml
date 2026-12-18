@@ -1,0 +1,20 @@
+# The v1 config shape: no `agent`, `claude_md`, Claude post-rules.
+gentle_ai: /opt/homebrew/bin/gentle-ai
+profiles:
+  - name: personal
+    root: ~/.claude
+    default: true
+    post_rules:
+      claude_md:
+        keep_blocks: [my-rules:core, gentle-ai:engram-protocol]
+        drop_blocks: [gentle-ai:persona]
+        first_block: my-rules:core
+      output_style: Concise
+      native_review:
+        target: ~/.claude/my-rules/native-review.md
+        template: ~/.config/kunshi/templates/native-review.md
+        source_block: gentle-ai:orchestrator
+  - name: work
+    root: ~/.claude-work
+    post_rules:
+      output_style: Neutral

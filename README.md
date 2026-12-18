@@ -1,0 +1,143 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/public/brand/logo-dark.svg">
+    <img src="docs/public/brand/logo-light.svg" alt="kunshi" width="320">
+  </picture>
+</p>
+
+# kunshi
+
+**Run gentle-ai in every profile.**
+
+Run the stock [Gentle AI™](https://github.com/Gentleman-Programming/gentle-ai) CLI (`gentle-ai`) once per local agent profile, for Claude Code, Codex and OpenCode, with as many profiles of each as you like.
+
+> **Independent community tool.** kunshi is not affiliated with, endorsed by, or supported by Gentle AI or its maintainers. Gentle AI™ is a trademark of Alan Buscaglia.
+>
+> **Status: new, pre-1.0.** The command line, config keys and backup format may still change. See [Testing](#how-it-was-tested) for what has and has not been run.
+
+Documentation: <https://diegoazh.github.io/kunshi/>
+
+## Why this exists
+
+Gentle AI configures the installation of each agent of the current user. If you keep several installations of the same agent, such as a personal and a work profile, kunshi runs the unmodified `gentle-ai` CLI once for each of them, from the outside, and changes nothing in Gentle AI itself.
+
+## Who it is for
+
+People who use gentle-ai and keep more than one installation of the same agent, for example a personal and a work Claude Code (`~/.claude` and `~/.claude-work`).
+
+## What it does
+
+- Runs `gentle-ai sync --agent <agent>` for each configured profile.
+- Isolates every non-default profile under a temporary `HOME`, and checks before each run that gentle-ai will resolve that profile's root.
+- Applies per-profile post-sync rules: instruction-file block filter, root-path rewrite and, for Claude Code, output style, local review rules and an MCP duplicate guard.
+- Backs up first, rolls a failed profile back automatically, and offers `restore`.
+- Reports anything new it was not told about and exits 2 until you run `accept`.
+
+## What it does not do
+
+- It is not a fork of gentle-ai and never modifies, patches or reimplements it.
+- It does not install or update gentle-ai.
+- It makes no network connections of its own and does not publish or sync anything to any cloud.
+- Restore never writes through a link to anywhere outside the profile's configured paths (the one exception is a profile root that is itself a link, which it follows so a backup can still be put back).
+- It does not prune old backups yet.
+
+## Requirements
+
+- A stock gentle-ai binary you trust (it is executed on every sync). Integration-tested with 5.1.0 and 5.3.0; the latest upstream release, v5.3.1, is untested.
+- Go 1.26.1 or newer, to install or build.
+- macOS, Linux or Windows. On Windows, build `gentle-ai.exe` from source: upstream publishes no Windows binaries.
+- For OpenCode profiles, the `opencode` CLI on `PATH`.
+
+## Install
+
+```sh
+go install github.com/diegoazh/kunshi/cmd/kunshi@latest
+```
+
+Or build from source:
+
+```sh
+git clone https://github.com/diegoazh/kunshi.git
+cd kunshi
+go build -trimpath -o ~/.local/bin/kunshi ./cmd/kunshi
+```
+
+## Quick start
+
+Save as `~/.config/kunshi/config.yaml` (or pass `--config PATH`):
+
+```yaml
+gentle_ai: /usr/local/bin/gentle-ai
+profiles:
+  - {name: claude-main, root: ~/.claude, default: true}
+  - {name: claude-work, root: ~/.claude-work}
+  - {name: codex-work, agent: codex, root: ~/.codex-work}
+  - {name: oc-work, agent: opencode, root: ~/.config/opencode-work}
+```
+
+```sh
+kunshi sync            # update every profile
+kunshi status          # last sync, drift, backups
+```
+
+`gentle_ai` is an executed program: point it only at a binary you trust and keep the config file writable by you alone.
+
+## Configuration
+
+Unknown keys are an error. Ready-to-copy files are in [`examples/`](examples/): `minimal.yaml`, `multi-agent.yaml`, and `config.yaml` (every Claude Code key, commented). Key reference: [Configuration](https://diegoazh.github.io/kunshi/configuration).
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `sync [--profile NAME ...] [--dry-run] [--config PATH]` | Run gentle-ai for each profile, then its post-rules. `--dry-run` previews. |
+| `status [--profile NAME ...] [--config PATH]` | Last sync, post-rule drift and available backups. Never writes. |
+| `restore --profile NAME --backup ID [--config PATH]` | Put back the files of a backup, hashes verified first. |
+| `accept --profile NAME [--config PATH]` | Record what you reviewed after a run that ended with exit code 2. |
+| `version` | Print `kunshi <version>`. Needs no config. |
+| `help` | Usage. Add `-h` to a command to list its options. |
+
+Exit codes: `0` ok, `1` error (a failed profile is restored from its backup), `2` needs review (or drift, for `status`). Details: [Commands](https://diegoazh.github.io/kunshi/commands).
+
+## Backups and restore
+
+Before a sync that may change a profile, the files the agent's driver lists are copied to `<state dir>/backups/<profile>/<UTC timestamp>/` with a SHA-256 manifest. A sync that changes nothing deletes its own backup. **Backups may contain tokens and are never pruned automatically**: keep the state directory private and delete old backups yourself.
+
+```sh
+kunshi status --profile NAME
+kunshi restore --profile NAME --backup ID
+```
+
+The state directory is `$KUNSHI_STATE_DIR`, else `$XDG_STATE_HOME/kunshi`, else `~/.local/state/kunshi`. The manifest is not trusted, and restore writes only inside the profile's configured paths. Full rules: [Backups and restore](https://diegoazh.github.io/kunshi/backups-and-restore).
+
+## Uninstall
+
+1. Optional: `kunshi restore --profile NAME --backup ID` for any profile you want back as it was before a sync (do it before step 3).
+2. Delete the binary (`$(go env GOPATH)/bin/kunshi`, or where you built it).
+3. Delete the config directory `~/.config/kunshi/` and the state directory (above). The state directory holds the backups and per-profile gentle-ai homes; it is safe to delete once you no longer need them.
+
+Your profile roots and gentle-ai are not touched; they keep the content of the last sync. More: [Install and uninstall](https://diegoazh.github.io/kunshi/install).
+
+## How it was tested
+
+A Go suite of about 540 test functions in 101 files across 23 packages, with a fake gentle-ai, plus opt-in integration tests against the real binary.
+
+- Full suite run on macOS (arm64), Linux arm64 (container, non-root) and Windows 11 arm64 (VM). Integration tests passed against gentle-ai 5.1.0 and 5.3.0.
+- A randomized restore safety test runs 400 generated sequences per suite run; extended runs of tens of thousands of sequences on macOS and Linux and thousands on Windows found no escape outside the profile root.
+- Changed code in the last hardening round met at least 85% line and 85% branch coverage.
+- The author uses it daily with two Claude Code profiles.
+- **Not yet run:** Windows amd64, Linux amd64 on real hardware, file symlinks on Windows without privilege (tests skip), cancel-by-signal on Windows. CI (`go vet` and `go test ./...` on Ubuntu, macOS and Windows) was added with the first public release.
+
+Details: [Testing](https://diegoazh.github.io/kunshi/testing).
+
+## Project status
+
+New and pre-1.0; expect changes. Planned work is on the [Roadmap](https://diegoazh.github.io/kunshi/roadmap). Design and package map: [SPEC.md](SPEC.md).
+
+## Security
+
+See [SECURITY.md](SECURITY.md) to report a vulnerability privately.
+
+## License
+
+[MIT](LICENSE).

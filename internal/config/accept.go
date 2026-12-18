@@ -1,0 +1,94 @@
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/diegoazh/kunshi/internal/fsutil"
+	"github.com/diegoazh/kunshi/internal/yamledit"
+)
+
+// Acceptance is what `kunshi accept` records after the user has
+// reviewed upstream changes to the instruction file.
+type Acceptance struct {
+	DropBlocks   []string // appended to instruction_file.drop_blocks
+	AcceptedText []string // appended to instruction_file.accepted_text
+}
+
+// Accept edits the config file in place through the yaml.v3 Node API, so
+// comments and key order survive. alias is the driver's alternative key for
+// instruction_file ("" for none); the key the user already uses is edited.
+// extra, when not nil, edits the profile's post_rules node for agent-specific
+// rules. The edited document is validated before it replaces the file; on any
+// error the file is untouched. The edited document is checked with the real
+// home, as Load does, so a "~/" root stays absolute on every OS.
+func Accept(path, home, profile, alias string, a Acceptance, extra func(postRules *yaml.Node) error) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return fmt.Errorf("%s: top level is not a mapping", path)
+	}
+	prof := findProfile(doc.Content[0], profile)
+	if prof == nil {
+		return fmt.Errorf("profile %q not found in %s", profile, path)
+	}
+	if len(a.DropBlocks)+len(a.AcceptedText) == 0 && extra == nil {
+		return nil
+	}
+	rules := yamledit.Child(prof, "post_rules", false)
+	if len(a.DropBlocks)+len(a.AcceptedText) > 0 {
+		cm := yamledit.Child(rules, "instruction_file", false)
+		if cm == nil && alias != "" {
+			cm = yamledit.Child(rules, alias, false)
+		}
+		if cm == nil {
+			return fmt.Errorf("profile %q has no instruction_file rule", profile)
+		}
+		if len(a.DropBlocks) > 0 {
+			yamledit.AppendUnique(yamledit.Child(cm, "drop_blocks", true), a.DropBlocks)
+		}
+		if len(a.AcceptedText) > 0 {
+			yamledit.AppendUnique(yamledit.Child(cm, "accepted_text", true), a.AcceptedText)
+		}
+	}
+	if extra != nil {
+		if err := extra(rules); err != nil {
+			return fmt.Errorf("profile %q: %w", profile, err)
+		}
+	}
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := errors.Join(enc.Encode(&doc), enc.Close()); err != nil {
+		return err
+	}
+	if _, err := Parse(buf.Bytes(), home); err != nil {
+		return fmt.Errorf("refusing to write an invalid config: %w", err)
+	}
+	// The user's own config, edited on request: a symlinked config keeps its
+	// link and the real file is updated.
+	return fsutil.WriteFileKeepLink(path, buf.Bytes(), 0o600)
+}
+
+func findProfile(root *yaml.Node, name string) *yaml.Node {
+	profiles := yamledit.Child(root, "profiles", false)
+	if profiles == nil || profiles.Kind != yaml.SequenceNode {
+		return nil
+	}
+	for _, p := range profiles.Content {
+		if n := yamledit.Child(p, "name", false); n != nil && n.Value == name {
+			return p
+		}
+	}
+	return nil
+}

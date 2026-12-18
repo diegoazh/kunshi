@@ -1,0 +1,25 @@
+# One profile set per agent. Every agent can have one default profile (real HOME,
+# the agent's default root) and any number of extra profiles.
+gentle_ai: /usr/local/bin/gentle-ai
+profiles:
+  - name: claude-main
+    root: ~/.claude          # agent defaults to claude-code
+    default: true
+  - name: claude-work
+    root: ~/.claude-work
+
+  - name: codex-main
+    agent: codex
+    root: ~/.codex
+    default: true
+  - name: codex-work
+    agent: codex
+    root: ~/.codex-work
+
+  - name: opencode-main
+    agent: opencode
+    root: ~/.config/opencode
+    default: true
+  - name: opencode-work
+    agent: opencode
+    root: ~/.config/opencode-work

@@ -1,0 +1,9 @@
+# Smallest useful configuration: two profiles, no post-rules.
+# Each profile is simply updated by the stock gentle-ai binary.
+gentle_ai: /usr/local/bin/gentle-ai
+profiles:
+  - name: main
+    root: ~/.claude
+    default: true
+  - name: work
+    root: ~/.claude-work

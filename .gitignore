@@ -1,0 +1,11 @@
+/bin/
+/dist/
+*.out
+*.test
+coverage.*
+.atl/
+
+# docs site
+docs/node_modules/
+docs/.vitepress/cache/
+docs/.vitepress/dist/

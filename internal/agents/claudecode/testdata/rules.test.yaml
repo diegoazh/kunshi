@@ -1,0 +1,29 @@
+# Claude-only post_rules used by the golden tests; the hashes belong to orch.md.
+output_style: Concise
+drop_mcp_duplicated_by_plugins: true
+native_review:
+  target: ~/.claude/rules/native-review.md
+  template: ~/.config/kunshi/templates/native-review.md
+  source_block: gentle-ai:orchestrator
+  adapted_sections:
+    - heading: Check Contract
+      upstream_sha256: 794dd3c5d79adfe54330bde57fb9db115375905cfdc72e3b2da1cb04ff33f052
+    - heading: Entry rule
+      upstream_sha256: 1615c2e10419f631cfb9190069c1b6ad8c8e784a31406fa6f062d67511a67494
+    - heading: Lens selection
+      upstream_sha256: 2b4426ba9986ff6ac98bd7b0bea2e5ef23caf61d162b972ae44d0c6f24fe2e54
+    - heading: Atomic lifecycle
+      upstream_sha256: b51b3b9562aff0e97f77c1534132b2ecb900f2838ac06bbf9cbca8b3b6a7b3af
+  ignored_upstream_sections:
+    - Fixture Orchestrator Guide
+    - Fixture Orchestrator
+    - Identity Notes
+    - Working Style
+    - Routing Rules
+    - Review Flow
+    - Cost Balance
+    - Work Routing Ladder
+    - Safety
+  forbidden_phrases:
+    - inline routing
+    - skip review
