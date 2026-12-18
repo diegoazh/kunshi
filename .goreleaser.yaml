@@ -1,0 +1,89 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+
+project_name: kunshi
+
+builds:
+  - id: kunshi
+    main: ./cmd/kunshi
+    binary: kunshi
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X github.com/diegoazh/kunshi/internal/cli.Version={{ .Version }}
+
+archives:
+  - id: kunshi
+    ids: [kunshi]
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: git
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^ci:"
+      - "^chore:"
+
+nfpms:
+  - id: kunshi
+    ids: [kunshi]
+    package_name: kunshi
+    file_name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    maintainer: "Diego A. Zapata Häntsch <10166935+diegoazh@users.noreply.github.com>"
+    homepage: https://diegoazh.github.io/kunshi/
+    license: MIT
+    description: Run gentle-ai in every agent profile.
+    formats: [deb, rpm]
+    bindir: /usr/bin
+
+homebrew_casks:
+  - name: kunshi
+    ids: [kunshi]
+    homepage: https://diegoazh.github.io/kunshi/
+    description: Run gentle-ai in every agent profile.
+    license: MIT
+    repository:
+      owner: diegoazh
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    commit_author:
+      name: Diego A. Zapata Häntsch
+      email: 10166935+diegoazh@users.noreply.github.com
+    # The binaries are not signed or notarized, so clear the macOS quarantine flag.
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/kunshi"]
+          end
+
+scoops:
+  - name: kunshi
+    ids: [kunshi]
+    homepage: https://diegoazh.github.io/kunshi/
+    description: Run gentle-ai in every agent profile.
+    license: MIT
+    repository:
+      owner: diegoazh
+      name: scoop-bucket
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    commit_author:
+      name: Diego A. Zapata Häntsch
+      email: 10166935+diegoazh@users.noreply.github.com
