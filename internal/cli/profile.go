@@ -96,7 +96,7 @@ func runInit(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "created %s (gentle_ai: %s)\n", cfgPath, bin)
 	report(rt, chosen, "added", stdout)
 	if len(chosen) == 0 {
-		fmt.Fprintf(stdout, "%s\n", noProfilesHint)
+		fmt.Fprintln(stdout, config.ErrNoProfiles)
 		return ExitOK
 	}
 	fmt.Fprintln(stdout, "next: run `kunshi sync --dry-run` to preview what a sync would change")
@@ -241,7 +241,7 @@ func runList(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 	if len(cfg.Profiles) == 0 {
-		fmt.Fprintf(stdout, "%s\n", noProfilesHint)
+		fmt.Fprintln(stdout, config.ErrNoProfiles)
 		return ExitOK
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)

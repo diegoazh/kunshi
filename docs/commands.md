@@ -18,7 +18,7 @@ kunshi help
 
 `kunshi version` prints `kunshi <version>` and exits 0; it needs no config file. The version is the module version of a `go install ...@vX.Y.Z` build, or `devel (<short commit>)` with `-dirty` added for a modified tree; release builds can set it with `-ldflags "-X github.com/diegoazh/kunshi/internal/cli.Version=X.Y.Z"`. `kunshi help` prints the usage; add `-h` to a command to list its options.
 
-A config with no profiles is valid, but `sync` and `status` refuse it with "no profiles configured; add one with `kunshi profile discover` or `kunshi profile add`".
+A config with no profiles is valid, but `sync` and `status` refuse it with "no profiles configured; add one with `kunshi profile discover` or `kunshi profile add NAME --root PATH`".
 
 `--profile` can be repeated for `sync` and `status`. `restore` and `accept` need exactly one. `--config` defaults to `~/.config/kunshi/config.yaml`.
 
@@ -43,7 +43,7 @@ Creates the config file. It fails if the file already exists and never overwrite
 - A config with no profiles is valid: `init` writes one when nothing is found or you decline everything.
 - The directory and the file are created private to your user (the file names a program that kunshi runs) and start with a comment that points to the [configuration](/configuration) page.
 
-When it added at least one profile, it ends by suggesting `kunshi sync --dry-run` to preview. With none, it ends by pointing you to `kunshi profile discover` or `kunshi profile add`, because `sync` refuses a config without profiles.
+When it added at least one profile, it ends by suggesting `kunshi sync --dry-run` to preview. With none, it ends by pointing you to `kunshi profile discover` or `kunshi profile add NAME --root PATH`, because `sync` refuses a config without profiles.
 
 ## profile discover
 
@@ -83,7 +83,7 @@ If the root folder does not exist yet, a warning goes to stderr and the profile 
 kunshi profile list
 ```
 
-Prints the columns NAME, AGENT, ROOT and DEFAULT. With no profiles it suggests `kunshi profile discover` or `kunshi profile add`.
+Prints the columns NAME, AGENT, ROOT and DEFAULT. With no profiles it suggests `kunshi profile discover` or `kunshi profile add NAME --root PATH`.
 
 ## profile remove
 

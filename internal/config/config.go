@@ -176,7 +176,7 @@ func (p *Profile) adoptAlias() error {
 
 // ErrNoProfiles is what sync and status report for a valid config without
 // profiles: the file is fine, there is just nothing to run yet.
-var ErrNoProfiles = errors.New("no profiles configured; add one with `kunshi profile discover` or `kunshi profile add`")
+var ErrNoProfiles = errors.New("no profiles configured; add one with `kunshi profile discover` or `kunshi profile add NAME --root PATH`")
 
 // nameRe keeps profile names safe to use as directory names.
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)

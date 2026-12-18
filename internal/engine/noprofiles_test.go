@@ -8,7 +8,7 @@ import (
 	"github.com/diegoazh/kunshi/internal/config"
 )
 
-const noProfilesMsg = "no profiles configured; add one with `kunshi profile discover` or `kunshi profile add`"
+const noProfilesMsg = "no profiles configured; add one with `kunshi profile discover` or `kunshi profile add NAME --root PATH`"
 
 func emptyCfg(t *testing.T, x *tt) *config.Config {
 	t.Helper()
