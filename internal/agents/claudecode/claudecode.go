@@ -84,3 +84,21 @@ func (driver) Allowlist(string) []reconcile.AllowEntry {
 		{Pattern: stateFile, Action: reconcile.Merge, Reason: "gentle-ai writes MCP servers to ~/.claude.json; only mcpServers is merged into <root>/.claude.json"},
 	}
 }
+
+// Discovery lists ~/.claude, its "-*" siblings and CLAUDE_CONFIG_DIR. Markers
+// come from what the driver manages (CLAUDE.md, settings.json, .claude.json,
+// output-styles) plus the layout Claude Code itself creates (projects, plugins,
+// sessions); generic names such as "skills" are left out so a stray folder
+// named like a profile is not mistaken for an install.
+func (driver) Discovery(h string, getenv func(string) string) agents.DiscoverySpec {
+	std := filepath.Join(h, home)
+	exact := []string{std}
+	if v := agents.AbsEnv(getenv, "CLAUDE_CONFIG_DIR"); v != "" {
+		exact = append(exact, v)
+	}
+	return agents.DiscoverySpec{
+		Exact:    exact,
+		Siblings: []string{std},
+		Markers:  []string{"CLAUDE.md", "settings.json", stateFile, "output-styles", "projects", "plugins", "sessions"},
+	}
+}
