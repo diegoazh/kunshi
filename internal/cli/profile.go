@@ -21,13 +21,6 @@ import (
 
 const noProfilesHint = "no profiles configured; add one with `kunshi profile discover` or `kunshi profile add NAME --root PATH`"
 
-// isTerminal is what DefaultRuntime uses for Runtime.StdinIsTerminal: a
-// character device is a terminal. A pipe or a file is not.
-func isTerminal(f *os.File) bool {
-	st, err := f.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
-}
-
 // getenvOf makes a lookup of the Runtime's environment, the same one the
 // stock runs get, so discovery sees what a sync would see.
 func getenvOf(environ []string) func(string) string {

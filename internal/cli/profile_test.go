@@ -566,14 +566,22 @@ func TestInitAndDiscoverRootsStayAbsoluteOnEveryOS(t *testing.T) {
 	}
 }
 
-func TestIsTerminalTellsADeviceFromAPipeAndAFile(t *testing.T) {
+func TestIsTerminalTellsATerminalFromOtherDevicesPipesAndFiles(t *testing.T) {
 	dev, err := os.Open(os.DevNull)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer dev.Close()
-	if !isTerminal(dev) {
-		t.Error("a character device counts as a terminal")
+	if isTerminal(dev) {
+		t.Error("the null device is a character device but not a terminal: init </dev/null must not prompt")
+	}
+	if tty, err := os.Open(ttyPath); err == nil {
+		defer tty.Close()
+		if !isTerminal(tty) {
+			t.Error("a real terminal is a terminal")
+		}
+	} else {
+		t.Logf("no controlling terminal here (%v): the positive case is not exercised", err)
 	}
 	r, w, err := os.Pipe()
 	if err != nil {
