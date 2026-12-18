@@ -79,8 +79,8 @@ func runInit(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
-	found := discover.Find(rt.Env.Home, getenvOf(rt.Env.Environ), nil)
-	chosen, err := choose(rt, found, yes, "use --yes to add them all with the proposed names, or run in a terminal to choose", nil, stdout)
+	found, notes := discover.Find(rt.Env.Home, getenvOf(rt.Env.Environ), nil)
+	chosen, err := choose(rt, found, notes, yes, "use --yes to add them all with the proposed names, or run in a terminal to choose", nil, stdout)
 	if err != nil {
 		return fail(err)
 	}
@@ -159,8 +159,8 @@ func runDiscover(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return ExitError
 	}
-	found := discover.Find(rt.Env.Home, getenvOf(rt.Env.Environ), cfg.Profiles)
-	chosen, err := choose(rt, found, yes, "use --yes to add them all with the proposed names, add one with `kunshi profile add NAME --root PATH`, or run in a terminal to choose", cfg.Profiles, stdout)
+	found, notes := discover.Find(rt.Env.Home, getenvOf(rt.Env.Environ), cfg.Profiles)
+	chosen, err := choose(rt, found, notes, yes, "use --yes to add them all with the proposed names, add one with `kunshi profile add NAME --root PATH`, or run in a terminal to choose", cfg.Profiles, stdout)
 	if err != nil {
 		fmt.Fprintf(stderr, "profile discover: %v\n", err)
 		return ExitError
@@ -294,7 +294,10 @@ func report(rt Runtime, nps []config.NewProfile, verb string, stdout io.Writer) 
 // profiles: all of them with --yes, the ones the user confirms on a terminal,
 // and an error (hint says what to do instead) with neither. existing are the
 // configured profiles; their names are taken.
-func choose(rt Runtime, found []discover.Found, yes bool, hint string, existing []config.Profile, stdout io.Writer) ([]config.NewProfile, error) {
+func choose(rt Runtime, found []discover.Found, notes []string, yes bool, hint string, existing []config.Profile, stdout io.Writer) ([]config.NewProfile, error) {
+	for _, n := range notes {
+		fmt.Fprintln(stdout, n)
+	}
 	if len(found) == 0 {
 		fmt.Fprintln(stdout, "no agent installs found")
 		return nil, nil

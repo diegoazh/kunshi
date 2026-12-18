@@ -53,10 +53,11 @@ func (np NewProfile) resolve(home string) NewProfile {
 }
 
 // checkNew validates np against the profiles already in c: the loader's own
-// rules (name, duplicate name, one default per agent, absolute root), plus two
-// that only matter when a profile is added: the root must not be used by
-// another profile, and a default profile must use the agent's standard root,
-// where stock gentle-ai writes (the same rule sync enforces before it runs).
+// rules (name, duplicate name, one default per agent, absolute root), plus
+// three that only matter when a profile is added, each mirroring sync's own
+// preflight: the root must not be a link, must not be used by another profile,
+// and a default profile must use the agent's standard root, where stock
+// gentle-ai writes.
 func (c *Config) checkNew(home string, np NewProfile) error {
 	drv, ok := agents.Lookup(np.Agent)
 	if !ok {
@@ -66,6 +67,9 @@ func (c *Config) checkNew(home string, np NewProfile) error {
 	next.Profiles = append(slices.Clone(c.Profiles), Profile{Name: np.Name, Agent: np.Agent, Root: np.Root, Default: np.Default, Driver: drv})
 	if err := next.validate(); err != nil {
 		return err
+	}
+	if kind := fsutil.LinkKind(np.Root); kind != "" {
+		return fsutil.LinkedRootError(np.Root, kind)
 	}
 	for _, p := range c.Profiles {
 		if fsutil.SamePath(p.Root, np.Root) {

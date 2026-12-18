@@ -1,6 +1,7 @@
 package fsutil
 
 import (
+	"fmt"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -57,4 +58,11 @@ func trimExtendedPrefix(s string) string {
 		return s[len(`\\?\`):]
 	}
 	return s
+}
+
+// LinkedRootError is the refusal for a profile root that is itself a link
+// (kind is what LinkKind reported): sync accepts only real directories. sync's
+// preflight and the commands that add profiles share this wording.
+func LinkedRootError(root, kind string) error {
+	return fmt.Errorf("profile root %s is a %s; configure the real directory", root, kind)
 }

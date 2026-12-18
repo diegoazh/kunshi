@@ -36,12 +36,17 @@ type Found struct {
 // Find returns the installs of every registered agent that has discovery, in
 // agent id order and, within an agent, in candidate order. existing is the list
 // of configured profiles (nil for a new config).
-func Find(home string, getenv func(string) string, existing []config.Profile) []Found {
+//
+// sync accepts only real directories as roots, so a candidate that is a link
+// is proposed as the directory it resolves to (named after the link), unless
+// that directory is itself a candidate, in which case the real one is listed
+// and the link is dropped. A link whose real directory cannot be a profile is
+// skipped, and notes says why.
+func Find(home string, getenv func(string) string, existing []config.Profile) (found []Found, notes []string) {
 	taken := make([]string, 0, len(existing))
 	for _, p := range existing {
 		taken = append(taken, p.Name)
 	}
-	var out []Found
 	for _, drv := range agents.All() {
 		dsc, ok := drv.(agents.Discoverer)
 		if !ok {
@@ -50,17 +55,40 @@ func Find(home string, getenv func(string) string, existing []config.Profile) []
 		spec := dsc.Discovery(home, getenv)
 		hasDefault := slices.ContainsFunc(existing, func(p config.Profile) bool { return p.Default && p.Agent == drv.ID() })
 		std := drv.DefaultRoot(home)
-		var canon []string
-		for _, root := range candidates(spec) {
-			if !isInstall(root, spec.Markers) {
+		paths := candidates(spec)
+		// Real directories first: they win over any link to them.
+		var reals, done []string
+		for _, p := range paths {
+			if fsutil.LinkKind(p) == "" && installProblem(p, spec.Markers) == "" {
+				if c, err := fsutil.Canonical(p); err == nil {
+					reals = append(reals, c)
+				}
+			}
+		}
+		has := func(l []string, c string) bool {
+			return slices.ContainsFunc(l, func(o string) bool { return fsutil.EqualPath(o, c) })
+		}
+		for _, path := range paths {
+			root, isLink := path, fsutil.LinkKind(path) != ""
+			if isLink {
+				real, note := resolveLink(path, spec.Markers)
+				if note != "" {
+					notes = append(notes, "skipped "+note)
+					continue
+				}
+				if has(reals, real) {
+					continue // the real directory is listed on its own
+				}
+				root = real
+			} else if installProblem(path, spec.Markers) != "" {
 				continue
 			}
 			c, err := fsutil.Canonical(root)
-			if err != nil || slices.ContainsFunc(canon, func(o string) bool { return fsutil.EqualPath(o, c) }) {
+			if err != nil || has(done, c) {
 				continue
 			}
-			canon = append(canon, c)
-			isStd := fsutil.SamePath(root, std)
+			done = append(done, c)
+			isStd := !isLink && fsutil.SamePath(root, std)
 			if isStd {
 				root = std
 			}
@@ -72,14 +100,14 @@ func Find(home string, getenv func(string) string, existing []config.Profile) []
 				}
 			}
 			if f.ConfiguredAs == "" {
-				f.Name = ProposeName(root, drv.ID(), taken)
+				f.Name = ProposeName(path, drv.ID(), taken)
 				taken = append(taken, f.Name)
 				f.Default = isStd && !hasDefault
 			}
-			out = append(out, f)
+			found = append(found, f)
 		}
 	}
-	return out
+	return found, notes
 }
 
 // candidates expands a spec into directory paths, without duplicates, in the
@@ -109,21 +137,41 @@ func candidates(spec agents.DiscoverySpec) []string {
 	return out
 }
 
-// isInstall applies the generic rules: a directory (links followed), not named
-// like a backup copy, holding at least one marker.
-func isInstall(root string, markers []string) bool {
+// installProblem applies the generic rules: a directory (links followed), not
+// named like a backup copy, holding at least one marker. It returns "" for an
+// install, else the reason it is not one.
+func installProblem(root string, markers []string) string {
 	if st, err := os.Stat(root); err != nil || !st.IsDir() {
-		return false
+		return "not a directory"
 	}
 	if backupLike(filepath.Base(root)) {
-		return false
+		return "looks like a backup copy"
 	}
 	for _, m := range markers {
 		if _, err := os.Stat(filepath.Join(root, m)); err == nil {
-			return true
+			return ""
 		}
 	}
-	return false
+	return "does not look like an agent install"
+}
+
+// resolveLink resolves a candidate that is a link to its real directory. When
+// that directory cannot be a profile, note says why: the directory problem is
+// worded like sync's preflight ("profile root X is not a directory").
+func resolveLink(path string, markers []string) (real, note string) {
+	target, _ := fsutil.LinkTarget(path)
+	real, err := fsutil.Canonical(path)
+	if err != nil {
+		return "", fmt.Sprintf("%s: it is a symlink to %s, and profile root %s is not a directory", path, target, target)
+	}
+	switch p := installProblem(real, markers); p {
+	case "":
+		return real, ""
+	case "not a directory":
+		return "", fmt.Sprintf("%s: it is a symlink to %s, and profile root %s is not a directory", path, target, real)
+	default:
+		return "", fmt.Sprintf("%s: it is a symlink to %s, which %s", path, real, p)
+	}
 }
 
 // backupTokens are the words that make a directory name a backup or leftover

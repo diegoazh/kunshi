@@ -698,3 +698,37 @@ func TestFailedWritesAreReportedAndLeaveTheConfigAlone(t *testing.T) {
 		t.Errorf("code=%d err=%q", code, errOut)
 	}
 }
+
+func TestDiscoverSaysWhyALinkWasSkippedAndAddsLinksAsRealDirectories(t *testing.T) {
+	x := newFx(t)
+	real := x.install(".claude-work", "settings.json")
+	testutil.DirLink(t, real, x.home+"/.claude-link")
+	empty := filepath.Join(x.dir, "empty")
+	if err := os.MkdirAll(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testutil.DirLink(t, empty, x.home+"/.claude-hollow")
+	code, out, errOut := x.run("profile", "discover", "--yes", "--config", x.cfg)
+	if code != ExitOK {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	has(t, "stdout", out, "skipped", ".claude-hollow: it is a symlink to", "does not look like an agent install")
+	c := x.load(x.cfg)
+	if !eq(names(c), "personal", "claude-work") || c.Profiles[1].Root != real {
+		t.Errorf("profiles=%+v", c.Profiles)
+	}
+}
+
+func TestProfileAddRejectsASymlinkedRootLikeSync(t *testing.T) {
+	x := newFx(t)
+	real := x.install(".claude-work", "settings.json")
+	testutil.DirLink(t, real, x.home+"/.claude-link")
+	before := x.read(x.cfg)
+	code, _, errOut := x.run("profile", "add", "link", "--root", x.home+"/.claude-link", "--config", x.cfg)
+	if code != ExitError || !strings.Contains(errOut, "profile root "+x.home+"/.claude-link is a symlink; configure the real directory") {
+		t.Errorf("code=%d err=%q", code, errOut)
+	}
+	if x.read(x.cfg) != before {
+		t.Error("the config changed")
+	}
+}

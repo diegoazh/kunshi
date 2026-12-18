@@ -422,7 +422,7 @@ func (s *syncer) preflight(p config.Profile, pa paths) error {
 	case fsutil.LinkKind(pa.root) != "":
 		// A symlink, or on Windows a junction (shown as an irregular file): the
 		// documented rule is to configure the real directory.
-		return fmt.Errorf("profile root %s is a %s; configure the real directory", pa.root, fsutil.LinkKind(pa.root))
+		return fsutil.LinkedRootError(pa.root, fsutil.LinkKind(pa.root))
 	case !st.IsDir():
 		return fmt.Errorf("profile root %s is not a directory", pa.root)
 	}

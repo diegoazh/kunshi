@@ -5,10 +5,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	_ "github.com/diegoazh/kunshi/internal/agents/all"
 	"github.com/diegoazh/kunshi/internal/config"
+	"github.com/diegoazh/kunshi/internal/fsutil"
 	"github.com/diegoazh/kunshi/internal/testutil"
 )
 
@@ -30,6 +32,12 @@ func mk(t *testing.T, dir string, entries ...string) string {
 		}
 	}
 	return dir
+}
+
+// find is Find without the notes.
+func find(home string, getenv func(string) string, existing []config.Profile) []Found {
+	got, _ := Find(home, getenv, existing)
+	return got
 }
 
 func env(kv ...string) func(string) string {
@@ -60,7 +68,7 @@ func TestFindsInstallsOfEveryAgentWithTheirSiblings(t *testing.T) {
 	mk(t, home+"/.codex-lab", "auth.json")
 	mk(t, home+"/.config/opencode", "opencode.json")
 	mk(t, home+"/.config/opencode-staging", "tui.json")
-	got := view(home, Find(home, env(), nil))
+	got := view(home, find(home, env(), nil))
 	want := []brief{
 		{"claude-code", ".claude", "claude"},
 		{"claude-code", ".claude-work", "claude-work"},
@@ -85,7 +93,7 @@ func TestFindSkipsWhatIsNotAnInstall(t *testing.T) {
 	if err := os.WriteFile(home+"/.codex-file", []byte("x"), 0o644); err != nil { // a file, not a directory
 		t.Fatal(err)
 	}
-	got := view(home, Find(home, env(), nil))
+	got := view(home, find(home, env(), nil))
 	want := []brief{{"claude-code", ".claude-ok", "claude-ok"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v want %v", got, want)
@@ -100,7 +108,7 @@ func TestFindUsesTheEnvironmentDirectoriesWhenAbsolute(t *testing.T) {
 	mk(t, other+"/xdg/opencode-x", "opencode.json")
 	e := env("CLAUDE_CONFIG_DIR", other+"/cc", "CODEX_HOME", other+"/cx", "XDG_CONFIG_HOME", other+"/xdg")
 	var roots []string
-	for _, f := range Find(home, e, nil) {
+	for _, f := range find(home, e, nil) {
 		roots = append(roots, f.Root)
 	}
 	for _, w := range []string{other + "/cc", other + "/cx", xdg, other + "/xdg/opencode-x"} {
@@ -109,7 +117,7 @@ func TestFindUsesTheEnvironmentDirectoriesWhenAbsolute(t *testing.T) {
 		}
 	}
 	rel := env("CLAUDE_CONFIG_DIR", "cc", "CODEX_HOME", "cx", "XDG_CONFIG_HOME", "xdg")
-	if got := Find(home, rel, nil); len(got) != 0 {
+	if got := find(home, rel, nil); len(got) != 0 {
 		t.Errorf("relative values are ignored, got %v", got)
 	}
 }
@@ -118,7 +126,7 @@ func TestFindDedupesByCanonicalPath(t *testing.T) {
 	home := t.TempDir()
 	real := mk(t, home+"/.claude", "CLAUDE.md")
 	testutil.DirLink(t, real, home+"/via-link")
-	got := Find(home, env("CLAUDE_CONFIG_DIR", home+"/via-link"), nil)
+	got := find(home, env("CLAUDE_CONFIG_DIR", home+"/via-link"), nil)
 	if len(got) != 1 || got[0].Root != real {
 		t.Errorf("got %+v, want only %s", got, real)
 	}
@@ -130,7 +138,7 @@ func TestFindMarksConfiguredRootsAndDefaults(t *testing.T) {
 	mk(t, home+"/.claude-work", "CLAUDE.md")
 	mk(t, home+"/.codex", "config.toml")
 	existing := []config.Profile{{Name: "main", Agent: "claude-code", Root: home + "/.claude", Default: true}}
-	got := Find(home, env(), existing)
+	got := find(home, env(), existing)
 	by := map[string]Found{}
 	for _, f := range got {
 		by[filepath.Base(f.Root)] = f
@@ -150,7 +158,7 @@ func TestFindProposesTheStandardRootAsDefaultOnly(t *testing.T) {
 	home := t.TempDir()
 	mk(t, home+"/.claude", "CLAUDE.md")
 	mk(t, home+"/.claude-work", "CLAUDE.md")
-	for _, f := range Find(home, env(), nil) {
+	for _, f := range find(home, env(), nil) {
 		if want := filepath.Base(f.Root) == ".claude"; f.Default != want {
 			t.Errorf("%s: Default=%v", f.Root, f.Default)
 		}
@@ -161,7 +169,7 @@ func TestFindAvoidsNameCollisions(t *testing.T) {
 	home, other := t.TempDir(), t.TempDir()
 	mk(t, home+"/.claude", "CLAUDE.md")
 	mk(t, other+"/claude", "CLAUDE.md") // via CLAUDE_CONFIG_DIR: base name "claude" again
-	got := Find(home, env("CLAUDE_CONFIG_DIR", other+"/claude"), []config.Profile{{Name: "claude-2", Agent: "claude-code", Root: "/elsewhere"}})
+	got := find(home, env("CLAUDE_CONFIG_DIR", other+"/claude"), []config.Profile{{Name: "claude-2", Agent: "claude-code", Root: "/elsewhere"}})
 	var names []string
 	for _, f := range got {
 		names = append(names, f.Name)
@@ -203,6 +211,55 @@ func TestBackupLike(t *testing.T) {
 	} {
 		if got := backupLike(name); got != want {
 			t.Errorf("backupLike(%q)=%v want %v", name, got, want)
+		}
+	}
+}
+
+func TestAnInstallReachedThroughALinkListsTheRealDirectory(t *testing.T) {
+	home := t.TempDir()
+	real := mk(t, home+"/.claude-work", "settings.json")
+	testutil.DirLink(t, real, home+"/.claude-link") // sorts before the real one
+	got, notes := Find(home, env(), nil)
+	if len(got) != 1 || got[0].Root != real || got[0].Name != "claude-work" || len(notes) != 0 {
+		t.Errorf("got %+v notes %v, want only the real %s", got, notes, real)
+	}
+}
+
+func TestALinkToAnotherPlaceIsProposedAsItsRealDirectory(t *testing.T) {
+	home, other := t.TempDir(), t.TempDir()
+	real := mk(t, other+"/store", "CLAUDE.md")
+	testutil.DirLink(t, real, home+"/.claude") // even the standard root
+	got, notes := Find(home, env(), nil)
+	canon, _ := fsutil.Canonical(real)
+	if len(got) != 1 || got[0].Root != canon || got[0].Name != "claude" || got[0].Default || len(notes) != 0 {
+		t.Errorf("got %+v notes %v; want root %s, not default (sync refuses a default whose root is a link)", got, notes, canon)
+	}
+}
+
+func TestALinkThatCannotBeAProfileIsSkippedWithTheReason(t *testing.T) {
+	home, other := t.TempDir(), t.TempDir()
+	mk(t, other+"/plain", "notes.txt")
+	testutil.DirLink(t, other+"/plain", home+"/.claude-nomarker")
+	mk(t, other+"/old", "CLAUDE.md")
+	testutil.DirLink(t, other+"/old", home+"/.claude-moved")
+	testutil.DirLink(t, other+"/missing", home+"/.claude-broken")
+	if err := os.WriteFile(other+"/file", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testutil.DirLink(t, other+"/file", home+"/.claude-file")
+	got, notes := Find(home, env(), nil)
+	if len(got) != 0 {
+		t.Errorf("got %+v", got)
+	}
+	all := strings.Join(notes, "\n")
+	for _, want := range []string{
+		".claude-nomarker: it is a symlink to", "does not look like an agent install",
+		".claude-moved: it is a symlink to", "looks like a backup copy",
+		".claude-broken: it is a symlink to", "profile root", "is not a directory",
+		".claude-file: it is a symlink to",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("notes lack %q:\n%s", want, all)
 		}
 	}
 }

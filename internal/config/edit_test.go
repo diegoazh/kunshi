@@ -298,3 +298,27 @@ func TestCreateReportsAFileItCannotCreate(t *testing.T) {
 		t.Error("expected an error")
 	}
 }
+
+func TestAddProfilesRejectsALinkedRootWithSyncsMessage(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	testutil.DirLink(t, filepath.Join(dir, "real"), link)
+	p := write(t, acceptCfg)
+	err := AddProfiles(p, h, []NewProfile{{Name: "n", Root: link}})
+	kind := "symlink"
+	if runtime.GOOS == "windows" {
+		kind = "" // a junction or symlink: only the shared wording is checked below
+	}
+	if err == nil || !strings.Contains(err.Error(), "profile root "+link+" is a "+kind) || !strings.Contains(err.Error(), "; configure the real directory") {
+		t.Errorf("err=%v", err)
+	}
+	if read(t, p) != acceptCfg {
+		t.Error("the file changed")
+	}
+	if err := Create(filepath.Join(t.TempDir(), "c.yaml"), h, testutil.Abs("/bin/ga"), []NewProfile{{Name: "n", Root: link}}); err == nil {
+		t.Error("a new config refuses the linked root too")
+	}
+}
