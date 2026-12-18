@@ -183,16 +183,22 @@ func installProblem(root string, markers []string) problem {
 // that directory cannot be a profile, note says why: the directory problem is
 // worded like sync's preflight ("profile root X is not a directory").
 func resolveLink(path string, markers []string) (real, note string) {
-	target, _ := fsutil.LinkTarget(path)
+	target, ok := fsutil.LinkTarget(path)
+	if !ok { // it stopped being a link, or the target text cannot be read
+		return "", fmt.Sprintf("%s: it is a symlink whose target cannot be read", path)
+	}
+	notDir := func(dir string) string {
+		return fmt.Sprintf("%s: it is a symlink to %s, and profile root %s is not a directory", path, target, dir)
+	}
 	real, err := fsutil.Canonical(path)
 	if err != nil {
-		return "", fmt.Sprintf("%s: it is a symlink to %s, and profile root %s is not a directory", path, target, target)
+		return "", notDir(target) // nothing to resolve to: name the text of the link
 	}
 	switch p := installProblem(real, markers); p {
 	case isInstall:
 		return real, ""
 	case notDirectory:
-		return "", fmt.Sprintf("%s: it is a symlink to %s, and profile root %s is not a directory", path, target, real)
+		return "", notDir(real)
 	default:
 		return "", fmt.Sprintf("%s: it is a symlink to %s, which %s", path, real, p)
 	}

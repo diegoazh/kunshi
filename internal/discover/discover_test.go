@@ -288,3 +288,13 @@ func TestInstallProblemNamesEachReasonWithItsText(t *testing.T) {
 		}
 	}
 }
+
+func TestAnUnreadableLinkIsNotedWithoutAnEmptyTarget(t *testing.T) {
+	// Not a link at all, as when it vanished or changed after the walk: there is
+	// no target text to show, and the note must not pretend there is.
+	gone := filepath.Join(t.TempDir(), "gone")
+	real, note := resolveLink(gone, []string{"CLAUDE.md"})
+	if real != "" || !strings.Contains(note, gone) || strings.Contains(note, "symlink to ,") || strings.Contains(note, "root  ") {
+		t.Errorf("real=%q note=%q", real, note)
+	}
+}
