@@ -415,3 +415,13 @@ func TestFormatBytesAndAge(t *testing.T) {
 		}
 	}
 }
+
+func TestBackupPruneSaysOneBackupInTheSingular(t *testing.T) {
+	x := newFx(t)
+	x.seed("personal", oldIDs[:2]...)
+	code, out, _ := x.run("backup", "prune", "--keep", "1", "--yes", "--config", x.cfg)
+	if code != ExitOK {
+		t.Fatalf("code=%d\n%s", code, out)
+	}
+	has(t, "stdout", out, "personal: removed 1 backup (16 B)", "total: delete 1 backup (16 B)")
+}

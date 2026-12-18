@@ -130,3 +130,32 @@ func TestNewProfilesAreWrittenWithTheBackupsDefaults(t *testing.T) {
 		t.Errorf("create:\n%s", b)
 	}
 }
+
+func TestEnsureBackupsFillsAnEmptyBlockAndIgnoresAMissingProfilesKey(t *testing.T) {
+	p := write(t, testutil.YAML("gentle_ai: /bin/ga\nprofiles:\n  - name: a\n    root: /r/a\n    backups:\n"))
+	added, err := EnsureBackups(p, h)
+	if err != nil || strings.Join(added, ",") != "a" {
+		t.Fatalf("%v %v", added, err)
+	}
+	if raw := read(t, p); strings.Count(raw, "backups:") != 1 || !strings.Contains(raw, "auto_prune: true") {
+		t.Errorf("%s", raw)
+	}
+	none := write(t, testutil.YAML("gentle_ai: /bin/ga\n"))
+	if added, err := EnsureBackups(none, h); err != nil || added != nil {
+		t.Errorf("%v %v", added, err)
+	}
+	notMap := write(t, testutil.YAML("gentle_ai: /bin/ga\nprofiles: [oops]\n"))
+	if added, err := EnsureBackups(notMap, h); err != nil || added != nil {
+		t.Errorf("%v %v", added, err)
+	}
+	if raw := read(t, notMap); !strings.Contains(raw, "[oops]") || strings.Contains(raw, "backups") {
+		t.Errorf("the file was rewritten: %s", raw)
+	}
+}
+
+func TestBackupsKeepTooBigForAnIntegerIsRejected(t *testing.T) {
+	text := testutil.YAML("gentle_ai: /bin/ga\nprofiles:\n  - name: a\n    root: /r/a\n    backups: {keep: 99999999999999999999}\n")
+	if _, err := Parse([]byte(text), home); err == nil {
+		t.Error("accepted")
+	}
+}

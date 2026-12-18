@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -264,5 +265,18 @@ func TestDeleteRefusesADirectoryReplacedBetweenInspectionAndOpen(t *testing.T) {
 	}
 	if err := Delete(state, "work", "20261203T190422Z"); err == nil || !strings.Contains(err.Error(), "changed") {
 		t.Errorf("err=%v", err)
+	}
+}
+
+func TestSizeReportsAFolderItCannotRead(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory this user cannot read")
+	}
+	state := t.TempDir()
+	dir := mkBackup(t, state, "work", "20261203T190422Z", map[string]string{"files/0000": "x"})
+	must(t, os.Chmod(filepath.Join(dir, "files"), 0o000))
+	t.Cleanup(func() { os.Chmod(filepath.Join(dir, "files"), 0o700) })
+	if _, err := Size(state, "work", "20261203T190422Z"); err == nil {
+		t.Error("no error")
 	}
 }
