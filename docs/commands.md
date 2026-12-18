@@ -38,7 +38,7 @@ kunshi init [--gentle-ai PATH] [--yes]
 
 Creates the config file. It fails if the file already exists and never overwrites it; to add installs to an existing config, use [`profile discover`](#profile-discover).
 
-- **gentle_ai** is the `--gentle-ai` value, else `gentle-ai` found in your `PATH`, stored as an absolute path. If neither exists, `init` stops and asks for `--gentle-ai`.
+- **gentle_ai** is the `--gentle-ai` value, else `gentle-ai` found in your `PATH`, stored as an absolute path. If neither exists, `init` stops and asks for `--gentle-ai`. A `--gentle-ai` path that does not exist, is a directory or (on Linux and macOS) is not executable is refused right away, and nothing is created.
 - **Installs** are found with the rules under [profile discover](#profile-discover). For each new one `init` asks `Add <root> (<agent>) as <name>? [Y/n]` and then `Name [<name>]:`; Enter keeps the proposed name, and an invalid or taken name is asked again. `--yes` accepts every install with the proposed names. With no terminal (stdin is a pipe, a file or `/dev/null`) and no `--yes`, `init` prints what it found and exits 1 without writing anything.
 - A config with no profiles is valid: `init` writes one when nothing is found or you decline everything.
 - The directory and the file are created private to your user (the file names a program that kunshi runs) and start with a comment that points to the [configuration](/configuration) page.
