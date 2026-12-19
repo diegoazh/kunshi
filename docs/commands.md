@@ -112,6 +112,8 @@ After a profile ends `ok`, the sync prunes that profile's old backups when its `
 
 Per profile: the last sync (time, status, gentle-ai version, backup id or "no backup kept (nothing changed)"), post-rule drift in the current files, and the available backups. It never writes and takes no lock.
 
+When a backup was taken by a sync that did not finish (it was killed, or its rollback failed), `status` adds a line for it: `backup 20261218T101500Z is from a sync that did not finish; restore it with kunshi restore --profile NAME --backup 20261218T101500Z if the profile looks wrong`. That line is a note, not drift, and does not change the exit code: a last sync that failed or never finished already gives exit 2, and a later sync that ended well leaves the profile in a known state. See [Backups of a sync that did not finish](/backups-and-restore#backups-of-a-sync-that-did-not-finish).
+
 A last sync that failed or never finished is reported as drift (exit 2). The record cannot tell a sync running right now from one that was interrupted, so check for a running process before restoring. Items a sync held out of the instruction file are reported from the pending record until `accept` resolves them.
 
 ## restore
@@ -129,6 +131,8 @@ kunshi backup prune [--profile NAME ...] [--keep N] [--dry-run] [--yes] [--confi
 ```
 
 Deletes old backups by hand. For each configured profile (or the ones named with `--profile`) it keeps the newest `keep` backups of the config, or `--keep N` (an integer of at least 1) for this run only, and always the backup of the profile's last sync. It ignores `auto_prune`: running it is the request. It prints the plan first, per profile what it keeps and what it would delete with each backup's id, age (for example `48 days old`) and size, plus the counts and sizes per profile and in total, and then asks `Delete N backups (SIZE)? [y/N]` (default no) on a terminal. Without a terminal it needs `--yes`, otherwise it prints the plan and a hint and exits 1 without deleting. `--dry-run` prints the plan and deletes nothing. With nothing to delete it says so and exits 0. If a backup cannot be deleted the others still go, a warning names it and the exit code is 1.
+
+A backup taken by a sync that did not finish is shown with the label `(from a sync that did not finish)`, on its `keep` or `delete` line. It follows the normal keep rule: it is deleted only when it is older than the newest `keep`, and only after you confirm or pass `--yes`, like any other backup in the plan. Automatic pruning after a sync never deletes it.
 
 Backup folders whose name is not a configured profile are listed as "not in the config" and deleted only when named with `--profile NAME` (they keep `--keep` or 10). Like `sync`, it adds a missing `backups` block with the defaults to the config first, and it takes the run lock: while another run holds it, it fails with the same message. Backups may contain tokens and a deletion is final. Details: [Backups and restore](/backups-and-restore#pruning-old-backups).
 

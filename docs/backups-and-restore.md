@@ -19,7 +19,7 @@ For example `.claude.json` holds OAuth and session state. Keep the state directo
 :::
 
 - A sync that changes nothing deletes its own backup. Any change, `needs_review` or failure keeps it.
-- Old backups are pruned, see [Pruning old backups](#pruning-old-backups). The backup of the last sync is never pruned.
+- Old backups are pruned, see [Pruning old backups](#pruning-old-backups). The backup of the last sync is never pruned, and neither is the backup of a sync that [did not finish](#backups-of-a-sync-that-did-not-finish).
 - If a sync fails after the backup, that profile is restored automatically and the others continue. Rollback restores whole files, so a write that a running agent made to the same file in between is lost. Avoid syncing during active sessions.
 
 ## Pruning old backups
@@ -42,6 +42,14 @@ To turn automatic pruning off for a profile set `auto_prune: false`. `keep` is a
 **The backup named by the profile's last-sync record (the one `status` prints) is always kept**, even when it is older than the newest `keep`. A sync that changed nothing deletes its own backup, as before.
 
 The report of a sync says `removed 3 old backups (keeps 10)` and says nothing when nothing was removed. A backup that cannot be deleted is a warning, not a failed sync.
+
+### Backups of a sync that did not finish
+
+A sync marks its backup as soon as it takes it, before gentle-ai runs or any file changes: it writes a small file named `unfinished` inside the backup folder. The sync removes the marker when it reaches its end: it ended `ok`, it ended `needs_review`, or it failed and the rollback completed. If the sync is killed (a crash, a power cut, Ctrl+C at the wrong moment), or if the rollback itself fails or is interrupted, the marker stays. That backup is then the only copy of the profile as it was before the half-written run.
+
+**Automatic pruning never deletes a marked backup.** It does not count against `keep` either: the newest `keep` unmarked backups are kept as usual, and the marked ones stay on top of them. The report of a sync names each one it keeps. A marked backup is still an ordinary backup: `restore` accepts it, and the marker is ignored. `restore` does not remove the marker.
+
+`kunshi status` prints a line for each marked backup, with the command to restore it. `kunshi backup prune` shows it with the label `(from a sync that did not finish)` and applies the normal keep rule to it, so it is deleted only when it is older than the newest `keep` and you confirm (or pass `--yes`). Read the label before you confirm: after a crash the backup may be the one you want to restore.
 
 ### Pruning by hand
 
