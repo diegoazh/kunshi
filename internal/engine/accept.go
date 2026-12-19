@@ -114,11 +114,7 @@ func Accept(env Env, cfgPath, name string) (ProfileResult, error) {
 		for _, l := range lines {
 			say("%s", l)
 		}
-		if restored {
-			unmarkBackup(env, name, m.ID, say)
-		} else {
-			say("backup %s stays marked as from a run that did not finish: automatic pruning will not delete it", m.ID)
-		}
+		unmarkIfRestored(env, name, m.ID, restored, say)
 		return res, err
 	}
 	pa = env.pathsOf(p)

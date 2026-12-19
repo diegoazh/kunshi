@@ -31,7 +31,7 @@ func TestRollbackThatIsIncompleteSaysWhatWasRestored(t *testing.T) {
 	}
 	wr(t, x.workRoot+"/CLAUDE.md/inner.txt", "in the way")
 	s := &syncer{env: x.env, cfg: x.cfg}
-	lines := s.rollback(p, pa, m)
+	lines, _ := s.rollbackResult(p, pa, m)
 	out := strings.Join(lines, "\n")
 	for _, w := range []string{"RESTORE INCOMPLETE", "CLAUDE.md", "is at", "restored", "removed", "pruned before and around the failures"} {
 		if !strings.Contains(out, w) {
@@ -100,7 +100,8 @@ func TestIncompleteRollbackKeepsTheNotesOfWhatItDid(t *testing.T) {
 	}
 	wr(t, x.workRoot+"/CLAUDE.md/inner.txt", "in the way")
 	s := &syncer{env: x.env, cfg: x.cfg}
-	out := strings.Join(s.rollback(p, pa, m), "\n")
+	lines, _ := s.rollbackResult(p, pa, m)
+	out := strings.Join(lines, "\n")
 	word := "symlink"
 	if runtime.GOOS == "windows" {
 		word = "junction" // the link there is a junction
@@ -121,7 +122,7 @@ func TestRollbackThatFailsBeforeWritingReportsNoCounts(t *testing.T) {
 	}
 	pa := x.env.pathsOf(p)
 	m := &backup.Manifest{ID: "20261203T190000Z"} // no backup directory exists
-	lines := (&syncer{env: x.env, cfg: x.cfg}).rollback(p, pa, m)
+	lines, _ := (&syncer{env: x.env, cfg: x.cfg}).rollbackResult(p, pa, m)
 	out := strings.Join(lines, "\n")
 	if !strings.Contains(out, "RESTORE FAILED") || !strings.Contains(out, "the backup is intact at") {
 		t.Errorf("the failure and where the backup is:\n%s", out)

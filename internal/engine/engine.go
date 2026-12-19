@@ -238,14 +238,7 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 			record(res)
 		}
 		if m != nil {
-			// Only a rollback that completed ends the sync for the marker: after
-			// a failed or interrupted one the backup is still the only copy of
-			// the profile as it was, so it stays marked and out of pruning.
-			if restored {
-				unmark(m.ID)
-			} else {
-				say("backup %s stays marked as from a run that did not finish: automatic pruning will not delete it", m.ID)
-			}
+			unmarkIfRestored(s.env, p.Name, m.ID, restored, say)
 		}
 		return res
 	}
@@ -449,6 +442,18 @@ func unmarkBackup(env Env, profile, id string, say func(string, ...any)) {
 	}
 }
 
+// unmarkIfRestored ends the sync for the marker of a backup after a rollback.
+// Only a rollback that completed does that: after a failed or interrupted one
+// the backup is still the only copy of the profile as it was, so it stays
+// marked and out of pruning.
+func unmarkIfRestored(env Env, profile, id string, restored bool, say func(string, ...any)) {
+	if restored {
+		unmarkBackup(env, profile, id, say)
+		return
+	}
+	say("backup %s stays marked as from a run that did not finish: automatic pruning will not delete it", id)
+}
+
 // hasNotice reports whether the run noted a new top-level path in the profile
 // root, which is a change outside the backed-up set.
 func hasNotice(lines []string) bool {
@@ -517,15 +522,9 @@ func linkedFileHints(pa paths) []string {
 	return out
 }
 
-// rollback restores the profile from its backup and returns the report lines.
-// Links are put back as links when needed; the content they lead to is never
-// restored and the lines say so.
-func (s *syncer) rollback(p config.Profile, pa paths, m *backup.Manifest) []string {
-	lines, _ := s.rollbackResult(p, pa, m)
-	return lines
-}
-
-// rollbackResult is rollback that also says whether the restore completed.
+// rollbackResult restores the profile from its backup and returns the report
+// lines and whether the restore completed. Links are put back as links when
+// needed; the content they lead to is never restored and the lines say so.
 func (s *syncer) rollbackResult(p config.Profile, pa paths, m *backup.Manifest) ([]string, bool) {
 	r, err := restoreBackup(s.env.StateDir, p.Name, m.ID, pa.root, pa.allowed(), true)
 	if err != nil {
