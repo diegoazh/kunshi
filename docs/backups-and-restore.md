@@ -43,13 +43,13 @@ To turn automatic pruning off for a profile set `auto_prune: false`. `keep` is a
 
 The report of a sync says `removed 3 old backups (keeps 10)` and says nothing when nothing was removed. A backup that cannot be deleted is a warning, not a failed sync.
 
-### Backups of a sync that did not finish
+### Backups of a run that did not finish
 
-A sync marks its backup as soon as it takes it, before gentle-ai runs or any file changes: it writes a small file named `unfinished` inside the backup folder. The sync removes the marker when it reaches its end: it ended `ok`, it ended `needs_review`, or it failed and the rollback completed. If the sync is killed (a crash, a power cut, Ctrl+C at the wrong moment), or if the rollback itself fails or is interrupted, the marker stays. That backup is then the only copy of the profile as it was before the half-written run.
+A sync, and `accept`, mark the backup they take as soon as it exists, before gentle-ai runs or any file changes: it writes a small file named `unfinished` inside the backup folder. The run removes the marker when it reaches its end: it ended `ok`, it ended `needs_review`, or it failed and the rollback completed. If the run is killed (a crash, a power cut, Ctrl+C at the wrong moment), or if the rollback itself fails or is interrupted, the marker stays. That backup is then the only copy of the profile as it was before the half-written run.
 
 **Automatic pruning never deletes a marked backup.** It does not count against `keep` either: the newest `keep` unmarked backups are kept as usual, and the marked ones stay on top of them. The report of a sync names each one it keeps. A marked backup is still an ordinary backup: `restore` accepts it, and the marker is ignored. `restore` does not remove the marker.
 
-`kunshi status` prints a line for each marked backup, with the command to restore it. `kunshi backup prune` shows it with the label `(from a sync that did not finish)` and applies the normal keep rule to it, so it is deleted only when it is older than the newest `keep` and you confirm (or pass `--yes`). Read the label before you confirm: after a crash the backup may be the one you want to restore.
+`kunshi status` prints a line for each marked backup, with the command to restore it. `kunshi backup prune` shows it with the label `(from a run that did not finish)` and applies the normal keep rule to it, so it is deleted only when it is older than the newest `keep` and you confirm (or pass `--yes`). Read the label before you confirm: after a crash the backup may be the one you want to restore.
 
 ### Pruning by hand
 
