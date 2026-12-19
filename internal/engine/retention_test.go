@@ -222,7 +222,7 @@ func TestPlanRetentionProtectsTheBackupOfTheLastSync(t *testing.T) {
 	x := newT(t)
 	x.seedBackups("work", oldIDs...)
 	wr(t, lastSyncPath(x.env, "work"), `{"status":"ok","backup_id":"`+oldIDs[0]+`"}`)
-	pl, err := planRetention(x.env, "work", 2, nil, false)
+	pl, err := planRetention(x.env, "work", 2, nil, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}

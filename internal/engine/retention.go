@@ -19,6 +19,10 @@ var (
 	deleteBackup = backup.Delete
 	// backupSize measures a backup; a variable so tests can fail it.
 	backupSize = backup.Size
+	// markUnfinished and clearUnfinished write and remove the marker of a sync
+	// that has not finished; variables so tests can fail them.
+	markUnfinished  = backup.MarkUnfinished
+	clearUnfinished = backup.ClearUnfinished
 )
 
 // BackupInfo describes one backup for a plan.
@@ -27,6 +31,8 @@ type BackupInfo struct {
 	Created time.Time // from the ID
 	Size    int64     // bytes of regular files; 0 when SizeErr is set or sizes were not measured
 	SizeErr error
+	// Unfinished is set when the sync that took the backup did not finish.
+	Unfinished bool
 }
 
 // ProfileRetention is the retention plan of one profile.
@@ -38,6 +44,10 @@ type ProfileRetention struct {
 	Protected []string     // kept beyond Keep because the last sync recorded them
 	Drop      []BackupInfo // oldest first
 	Ignored   []string     // entries of the folder that are not backups; never touched
+	// Unfinished are the backups of syncs that did not finish. A plan for the
+	// automatic pruning leaves them out of Kept and Drop (never deleted, not
+	// counted against keep); the manual plan has them in Kept or Drop as well.
+	Unfinished []string
 }
 
 // DropCount is how many backups the plan deletes.
@@ -55,22 +65,41 @@ func (r ProfileRetention) DropSize() int64 {
 // planRetention keeps the newest keep backups of a profile, plus the one its
 // last-sync record names and the extra IDs, and plans to delete the rest.
 // Sizes are measured only when asked.
-func planRetention(env Env, name string, keep int, extraProtect []string, sizes bool) (ProfileRetention, error) {
+//
+// A backup of a sync that did not finish is the only copy of the profile as it
+// was before that run, so it is never planned for deletion on its own. With
+// manual set (the command that asks the owner) it takes part in the normal
+// keep rule and is labelled, so the confirmation shows it. Without it (the
+// automatic pruning) it is left out of the plan altogether: not deleted and not
+// counted against keep. Either way it is listed in Unfinished.
+func planRetention(env Env, name string, keep int, extraProtect []string, sizes, manual bool) (ProfileRetention, error) {
 	pl := ProfileRetention{Name: name, Keep: keep}
 	l, err := backup.ListIDs(env.StateDir, name)
 	if err != nil {
 		return pl, err
 	}
 	pl.Ignored = l.Ignored
+	ids := l.IDs
+	if !manual {
+		ids = nil
+	}
+	for _, id := range l.IDs {
+		if backup.IsUnfinished(env.StateDir, name, id) {
+			pl.Unfinished = append(pl.Unfinished, id)
+		} else if !manual {
+			ids = append(ids, id)
+		}
+	}
 	protect := slices.Clone(extraProtect)
 	if ls := readLastSync(env, name); ls != nil && ls.BackupID != "" {
 		protect = append(protect, ls.BackupID)
 	}
-	sel := backup.Select(l.IDs, keep, protect...)
+	sel := backup.Select(ids, keep, protect...)
 	pl.Protected = sel.Protected
 	info := func(id string) BackupInfo {
 		b := BackupInfo{ID: id}
 		b.Created, _ = backup.IDTime(id)
+		b.Unfinished = slices.Contains(pl.Unfinished, id)
 		if sizes {
 			b.Size, b.SizeErr = backupSize(env.StateDir, name, id)
 			if b.SizeErr != nil {
@@ -98,13 +127,14 @@ func oldBackups(n int) string {
 
 // autoPrune is the pruning after a sync that ended OK: it keeps the newest
 // keep backups of the profile (the one this sync took counts as the newest)
-// and always the one the last-sync record names. One backup that cannot be
+// and always the one the last-sync record names. A backup of a sync that did
+// not finish is never deleted and does not count against keep. One backup that cannot be
 // deleted is a warning, never a failed sync. It says nothing when nothing was
 // removed and nothing went wrong.
 func (s *syncer) autoPrune(p config.Profile, res *ProfileResult) {
 	say := func(format string, a ...any) { res.Lines = append(res.Lines, fmt.Sprintf(format, a...)) }
 	keep := p.KeepBackups()
-	pl, err := planRetention(s.env, p.Name, keep, []string{res.BackupID}, false)
+	pl, err := planRetention(s.env, p.Name, keep, []string{res.BackupID}, false, false)
 	if err != nil {
 		say("warning: could not list the backups to prune (%s)", failureReason(err))
 		return
@@ -119,6 +149,9 @@ func (s *syncer) autoPrune(p config.Profile, res *ProfileResult) {
 	}
 	if removed > 0 {
 		say("removed %s (keeps %d)", oldBackups(removed), keep)
+	}
+	for _, id := range pl.Unfinished {
+		say("kept %s: from a sync that did not finish, so it is never pruned automatically (see `kunshi status`; `kunshi backup prune` can delete it)", id)
 	}
 	if len(pl.Ignored) > 0 {
 		say("left alone in the backups folder (not backups): %s", strings.Join(pl.Ignored, ", "))
@@ -205,7 +238,7 @@ func PlanPrune(env Env, cfg *config.Config, opts PruneOptions) (*PrunePlan, erro
 			keep = config.DefaultKeep
 		}
 		named[n] = true
-		r, err := planRetention(env, n, keep, nil, true)
+		r, err := planRetention(env, n, keep, nil, true, true)
 		if err != nil {
 			return nil, fmt.Errorf("profile %s: %w", n, err)
 		}

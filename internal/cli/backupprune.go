@@ -185,10 +185,10 @@ func printPlan(w io.Writer, pl *engine.PrunePlan) {
 			if protected[b.ID] {
 				note = "  (last sync: always kept)"
 			}
-			line("keep", b, note)
+			line("keep", b, note+unfinishedNote(b))
 		}
 		for _, b := range r.Drop {
-			line("delete", b, "")
+			line("delete", b, unfinishedNote(b))
 		}
 		if len(r.Ignored) > 0 {
 			fmt.Fprintf(w, "  left alone (not backups): %s\n", strings.Join(r.Ignored, ", "))
@@ -206,6 +206,15 @@ func printPlan(w io.Writer, pl *engine.PrunePlan) {
 		}
 	}
 	fmt.Fprintf(w, "\ntotal: delete %s (%s)\n", backupsWord(pl.DropCount()), formatBytes(pl.DropSize()))
+}
+
+// unfinishedNote labels a backup taken by a sync that did not finish: it may
+// be the only copy of the profile before that run.
+func unfinishedNote(b engine.BackupInfo) string {
+	if b.Unfinished {
+		return "  (from a sync that did not finish)"
+	}
+	return ""
 }
 
 func backupsWord(n int) string {

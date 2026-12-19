@@ -223,13 +223,34 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 			say("warning: the last-sync record of this profile could not be written (%s: %s); status may show an older result", lastSyncPath(s.env, p.Name), failureReason(err))
 		}
 	}
+	// unmark removes the marker of the backup of this sync once the sync has
+	// reached its end. A marker that cannot be removed only keeps the backup out
+	// of pruning, so it is a warning.
+	unmark := func(id string) {
+		if err := clearUnfinished(s.env.StateDir, p.Name, id); err != nil {
+			say("warning: could not remove the unfinished marker of backup %s (%s); automatic pruning will keep it until `kunshi backup prune` deletes it", id, failureReason(err))
+		}
+	}
 	fail := func(err error) ProfileResult {
 		res.Status, res.Err = StatusFailed, err
+		restored := false
 		if m != nil {
-			res.Lines = append(res.Lines, s.rollback(p, pa, m)...)
+			var lines []string
+			lines, restored = s.rollbackResult(p, pa, m)
+			res.Lines = append(res.Lines, lines...)
 		}
 		if !s.dryRun {
 			record(res)
+		}
+		if m != nil {
+			// Only a rollback that completed ends the sync for the marker: after
+			// a failed or interrupted one the backup is still the only copy of
+			// the profile as it was, so it stays marked and out of pruning.
+			if restored {
+				unmark(m.ID)
+			} else {
+				say("backup %s stays marked as from a sync that did not finish: automatic pruning will not delete it", m.ID)
+			}
 		}
 		return res
 	}
@@ -258,6 +279,16 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 		var err error
 		if m, err = backup.Create(s.env.StateDir, p.Name, s.env.now(), pa.targets(), s.version); err != nil {
 			return fail(fmt.Errorf("backup: %w", err))
+		}
+		// Marked before anything else runs: if this sync is killed, the backup
+		// says so and automatic pruning leaves it alone.
+		if err := markUnfinished(s.env.StateDir, p.Name, m.ID); err != nil {
+			id := m
+			m = nil // nothing has changed yet, so there is nothing to roll back
+			if rerr := backup.Remove(s.env.StateDir, p.Name, id.ID); rerr != nil {
+				say("warning: could not remove the unusable backup %s: %s", id.ID, failureReason(rerr))
+			}
+			return fail(fmt.Errorf("backup: could not mark it as unfinished: %w", err))
 		}
 		res.BackupID = m.ID
 		say("backup %s", m.ID)
@@ -399,6 +430,11 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 	}
 	if !s.dryRun {
 		record(res)
+		// The sync reached its end (a backup an unchanged sync removed has
+		// nothing left to mark).
+		if res.BackupID != "" {
+			unmark(res.BackupID)
+		}
 		// Pruning follows the record, so the backup it names is the one this
 		// sync just took. Only a clean result prunes: a failure keeps every
 		// backup, and a needs_review means something is still undecided.
@@ -481,6 +517,12 @@ func linkedFileHints(pa paths) []string {
 // Links are put back as links when needed; the content they lead to is never
 // restored and the lines say so.
 func (s *syncer) rollback(p config.Profile, pa paths, m *backup.Manifest) []string {
+	lines, _ := s.rollbackResult(p, pa, m)
+	return lines
+}
+
+// rollbackResult is rollback that also says whether the restore completed.
+func (s *syncer) rollbackResult(p config.Profile, pa paths, m *backup.Manifest) ([]string, bool) {
 	r, err := backup.Restore(s.env.StateDir, p.Name, m.ID, pa.root, pa.allowed(), true)
 	if err != nil {
 		lines := []string{restoreFailureLine(err, filepath.Join(s.env.StateDir, "backups", p.Name, m.ID))}
@@ -492,12 +534,12 @@ func (s *syncer) rollback(p config.Profile, pa paths, m *backup.Manifest) []stri
 		// stopped it before the first write has none yet.
 		var inc *backup.IncompleteError
 		if errors.As(err, &inc) {
-			return append(lines, r.Notes...)
+			return append(lines, r.Notes...), false
 		}
-		return append(lines, m.DescribeLinks(s.env.StateDir, true)...)
+		return append(lines, m.DescribeLinks(s.env.StateDir, true)...), false
 	}
 	lines := []string{fmt.Sprintf("restored profile from backup %s (%d files restored, %d removed, %d created files pruned)", m.ID, r.Restored, r.Removed, r.Pruned)}
-	return append(lines, r.Notes...)
+	return append(lines, r.Notes...), true
 }
 
 // restoreFailureLine is the report line for a rollback that did not complete.
