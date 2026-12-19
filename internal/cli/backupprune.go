@@ -208,11 +208,11 @@ func printPlan(w io.Writer, pl *engine.PrunePlan) {
 	fmt.Fprintf(w, "\ntotal: delete %s (%s)\n", backupsWord(pl.DropCount()), formatBytes(pl.DropSize()))
 }
 
-// unfinishedNote labels a backup taken by a sync that did not finish: it may
+// unfinishedNote labels a backup taken by a run that did not finish: it may
 // be the only copy of the profile before that run.
 func unfinishedNote(b engine.BackupInfo) string {
 	if b.Unfinished {
-		return "  (from a sync that did not finish)"
+		return "  (from a run that did not finish)"
 	}
 	return ""
 }

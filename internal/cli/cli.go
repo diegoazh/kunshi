@@ -383,7 +383,7 @@ func runStatus(rt Runtime, cfg *config.Config, f cmdFlags, stdout, stderr io.Wri
 		}
 		fmt.Fprintf(stdout, "  backups: %s\n", orNone(s.Backups))
 		for _, id := range s.Unfinished {
-			fmt.Fprintf(stdout, "  backup %s is from a sync that did not finish; restore it with kunshi restore --profile %s --backup %s if the profile looks wrong\n", id, s.Name, id)
+			fmt.Fprintf(stdout, "  backup %s is from a run that did not finish; restore it with kunshi restore --profile %s --backup %s if the profile looks wrong\n", id, s.Name, id)
 		}
 	}
 	return code

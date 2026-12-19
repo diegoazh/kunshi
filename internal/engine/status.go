@@ -18,7 +18,7 @@ type ProfileStatus struct {
 	LastSync *LastSync
 	Drift    []string // post-rule drift found in the current files
 	Backups  []string
-	// Unfinished are the backups taken by a sync that did not finish.
+	// Unfinished are the backups taken by a run that did not finish.
 	Unfinished []string
 }
 

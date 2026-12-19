@@ -18,7 +18,7 @@ func (x *tt) marked(profile, id string) bool {
 	return backup.IsUnfinished(x.state, profile, id)
 }
 
-// seedMarked makes a backup of a sync that did not finish.
+// seedMarked makes a backup of a run that did not finish.
 func (x *tt) seedMarked(profile, id string) {
 	x.t.Helper()
 	x.seedBackups(profile, id)
@@ -100,7 +100,7 @@ func TestMarkerStaysWhenTheRollbackFails(t *testing.T) {
 	if !x.marked("work", fixtureID) {
 		t.Error("the rollback did not complete: the marker must stay")
 	}
-	if !strings.Contains(out, "stays marked as from a sync that did not finish") {
+	if !strings.Contains(out, "stays marked as from a run that did not finish") {
 		t.Errorf("the report must say it:\n%s", out)
 	}
 	if got := x.lastSync("work"); got.Status != StatusFailed || got.BackupID != fixtureID {
@@ -178,7 +178,7 @@ func TestAutoPruneNeverDeletesAMarkedBackup(t *testing.T) {
 		t.Error("the marker must stay")
 	}
 	out := joined(r)
-	if !strings.Contains(out, "removed 3 old backups (keeps 1)") || !strings.Contains(out, "kept "+oldIDs[1]+": from a sync that did not finish") {
+	if !strings.Contains(out, "removed 3 old backups (keeps 1)") || !strings.Contains(out, "kept "+oldIDs[1]+": from a run that did not finish") {
 		t.Errorf("report:\n%s", out)
 	}
 }
@@ -218,5 +218,96 @@ func TestStatusListsBackupsOfSyncsThatDidNotFinish(t *testing.T) {
 	}
 	if len(sts[1].Unfinished) != 0 || len(sts[0].Backups) != 2 {
 		t.Errorf("%+v", sts)
+	}
+}
+
+// accept takes a backup too; it follows the same marker rule.
+func TestAcceptMarksItsBackupBeforeChangingFilesAndClearsItWhenItEnds(t *testing.T) {
+	x := newT(t)
+	x.syncPersonal()
+	path := x.writeConfig()
+	before := map[string]bool{}
+	for _, id := range x.ids("personal") {
+		before[id] = true
+	}
+	res, err := Accept(x.env, path, "personal")
+	if err != nil || res.BackupID == "" || before[res.BackupID] {
+		t.Fatalf("%v %v %q", err, res.Status, res.BackupID)
+	}
+	if x.marked("personal", res.BackupID) {
+		t.Error("an accept that ended OK must clear the marker")
+	}
+}
+
+func TestAcceptBackupIsMarkedWhileTheRulesRun(t *testing.T) {
+	x := newT(t)
+	x.syncPersonal()
+	path := x.writeConfig()
+	seen := ""
+	old := clearUnfinished
+	clearUnfinished = func(state, profile, id string) error {
+		if x.marked(profile, id) {
+			seen = id // still marked right before it is cleared: it was marked all along
+		}
+		return old(state, profile, id)
+	}
+	t.Cleanup(func() { clearUnfinished = old })
+	res, err := Accept(x.env, path, "personal")
+	if err != nil || seen != res.BackupID {
+		t.Fatalf("%v seen=%q backup=%q", err, seen, res.BackupID)
+	}
+}
+
+func TestAcceptStopsBeforeChangingFilesWhenTheMarkerCannotBeWritten(t *testing.T) {
+	x := newT(t)
+	x.syncPersonal()
+	path := x.writeConfig()
+	settings := rd(t, x.personalRoot+"/settings.json")
+	old := markUnfinished
+	markUnfinished = func(string, string, string) error { return errors.New("disk says no") }
+	t.Cleanup(func() { markUnfinished = old })
+	ids := len(x.ids("personal"))
+	res, err := Accept(x.env, path, "personal")
+	if err == nil || res.Status != StatusFailed || !strings.Contains(err.Error(), "backup") {
+		t.Fatalf("%v %v", res.Status, err)
+	}
+	if rd(t, x.personalRoot+"/settings.json") != settings || len(x.ids("personal")) != ids {
+		t.Error("nothing may change and the unusable backup is removed")
+	}
+}
+
+func TestAcceptFailedWithACompletedRestoreClearsTheMarker(t *testing.T) {
+	x := newT(t)
+	x.syncPersonal()
+	path := x.writeConfig()
+	wr(t, x.personalRoot+"/settings.json", "{broken")
+	res, err := Accept(x.env, path, "personal")
+	if err == nil || res.Status != StatusFailed || res.BackupID == "" {
+		t.Fatalf("%v %v", res.Status, err)
+	}
+	if x.marked("personal", res.BackupID) {
+		t.Error("the restore completed: no marker")
+	}
+}
+
+func TestAcceptKeepsTheMarkerWhenTheRestoreFails(t *testing.T) {
+	x := newT(t)
+	x.syncPersonal()
+	path := x.writeConfig()
+	wr(t, x.personalRoot+"/settings.json", "{broken") // makes the rules fail
+	old := restoreBackup
+	restoreBackup = func(string, string, string, string, []string, bool) (backup.RestoreResult, error) {
+		return backup.RestoreResult{}, errors.New("cannot restore")
+	}
+	t.Cleanup(func() { restoreBackup = old })
+	res, err := Accept(x.env, path, "personal")
+	if err == nil || res.Status != StatusFailed {
+		t.Fatalf("%v %v", res.Status, err)
+	}
+	if !x.marked("personal", res.BackupID) {
+		t.Error("the restore did not complete: the marker stays")
+	}
+	if !strings.Contains(joined(res), "stays marked as from a run that did not finish") {
+		t.Errorf("report:\n%s", joined(res))
 	}
 }

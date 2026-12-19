@@ -7,7 +7,7 @@ import (
 	"github.com/diegoazh/kunshi/internal/backup"
 )
 
-const unfinishedLabel = "(from a sync that did not finish)"
+const unfinishedLabel = "(from a run that did not finish)"
 
 func (x *fx) mark(profile, id string) {
 	x.t.Helper()
@@ -105,7 +105,7 @@ func TestStatusSaysHowToRestoreABackupOfASyncThatDidNotFinish(t *testing.T) {
 	x.seed("personal", oldIDs[0], oldIDs[1])
 	x.mark("personal", oldIDs[1])
 	code, out, _ := x.run("status", "--config", x.cfg)
-	want := "backup " + oldIDs[1] + " is from a sync that did not finish; restore it with kunshi restore --profile personal --backup " + oldIDs[1] + " if the profile looks wrong"
+	want := "backup " + oldIDs[1] + " is from a run that did not finish; restore it with kunshi restore --profile personal --backup " + oldIDs[1] + " if the profile looks wrong"
 	has(t, "stdout", out, want, "backups: "+oldIDs[0]+", "+oldIDs[1])
 	if strings.Contains(out, "backup "+oldIDs[0]+" is from") {
 		t.Errorf("only the marked one:\n%s", out)

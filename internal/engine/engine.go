@@ -224,13 +224,8 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 		}
 	}
 	// unmark removes the marker of the backup of this sync once the sync has
-	// reached its end. A marker that cannot be removed only keeps the backup out
-	// of pruning, so it is a warning.
-	unmark := func(id string) {
-		if err := clearUnfinished(s.env.StateDir, p.Name, id); err != nil {
-			say("warning: could not remove the unfinished marker of backup %s (%s); automatic pruning will keep it until `kunshi backup prune` deletes it", id, failureReason(err))
-		}
-	}
+	// reached its end.
+	unmark := func(id string) { unmarkBackup(s.env, p.Name, id, say) }
 	fail := func(err error) ProfileResult {
 		res.Status, res.Err = StatusFailed, err
 		restored := false
@@ -249,7 +244,7 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 			if restored {
 				unmark(m.ID)
 			} else {
-				say("backup %s stays marked as from a sync that did not finish: automatic pruning will not delete it", m.ID)
+				say("backup %s stays marked as from a run that did not finish: automatic pruning will not delete it", m.ID)
 			}
 		}
 		return res
@@ -445,6 +440,15 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 	return res
 }
 
+// unmarkBackup removes the marker of a backup once the run that took it has
+// reached its end. A marker that cannot be removed only keeps the backup out of
+// pruning, so it is a warning.
+func unmarkBackup(env Env, profile, id string, say func(string, ...any)) {
+	if err := clearUnfinished(env.StateDir, profile, id); err != nil {
+		say("warning: could not remove the unfinished marker of backup %s (%s); automatic pruning will keep it until `kunshi backup prune` deletes it", id, failureReason(err))
+	}
+}
+
 // hasNotice reports whether the run noted a new top-level path in the profile
 // root, which is a change outside the backed-up set.
 func hasNotice(lines []string) bool {
@@ -523,7 +527,7 @@ func (s *syncer) rollback(p config.Profile, pa paths, m *backup.Manifest) []stri
 
 // rollbackResult is rollback that also says whether the restore completed.
 func (s *syncer) rollbackResult(p config.Profile, pa paths, m *backup.Manifest) ([]string, bool) {
-	r, err := backup.Restore(s.env.StateDir, p.Name, m.ID, pa.root, pa.allowed(), true)
+	r, err := restoreBackup(s.env.StateDir, p.Name, m.ID, pa.root, pa.allowed(), true)
 	if err != nil {
 		lines := []string{restoreFailureLine(err, filepath.Join(s.env.StateDir, "backups", p.Name, m.ID))}
 		if r.Restored+r.Removed+r.Pruned > 0 {

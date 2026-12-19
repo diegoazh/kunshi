@@ -96,12 +96,28 @@ func Accept(env Env, cfgPath, name string) (ProfileResult, error) {
 	if err != nil {
 		return res, fmt.Errorf("backup: %w", err)
 	}
+	// Marked before any file changes: if accept is killed, the backup says so and
+	// automatic pruning leaves it alone.
+	if err := markUnfinished(env.StateDir, name, m.ID); err != nil {
+		if rerr := backup.Remove(env.StateDir, name, m.ID); rerr != nil {
+			say("warning: could not remove the unusable backup %s: %s", m.ID, failureReason(rerr))
+		}
+		res.Status = StatusFailed
+		res.Err = fmt.Errorf("backup: could not mark it as unfinished: %w", err)
+		return res, res.Err
+	}
 	res.BackupID = m.ID
 	say("backup %s", m.ID)
 	fail := func(err error) (ProfileResult, error) {
 		res.Status, res.Err = StatusFailed, err
-		for _, l := range s.rollback(p, pa, m) {
+		lines, restored := s.rollbackResult(p, pa, m)
+		for _, l := range lines {
 			say("%s", l)
+		}
+		if restored {
+			unmarkBackup(env, name, m.ID, say)
+		} else {
+			say("backup %s stays marked as from a run that did not finish: automatic pruning will not delete it", m.ID)
 		}
 		return res, err
 	}
@@ -123,6 +139,7 @@ func Accept(env Env, cfgPath, name string) (ProfileResult, error) {
 		res.Status = StatusNeedsReview
 	}
 	updateLastSync(env, name, res)
+	unmarkBackup(env, name, m.ID, say)
 	return res, nil
 }
 

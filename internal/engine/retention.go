@@ -23,6 +23,8 @@ var (
 	// that has not finished; variables so tests can fail them.
 	markUnfinished  = backup.MarkUnfinished
 	clearUnfinished = backup.ClearUnfinished
+	// restoreBackup puts a backup back for a rollback; a variable so tests can fail it.
+	restoreBackup = backup.Restore
 )
 
 // BackupInfo describes one backup for a plan.
@@ -66,7 +68,7 @@ func (r ProfileRetention) DropSize() int64 {
 // last-sync record names and the extra IDs, and plans to delete the rest.
 // Sizes are measured only when asked.
 //
-// A backup of a sync that did not finish is the only copy of the profile as it
+// A backup of a run that did not finish is the only copy of the profile as it
 // was before that run, so it is never planned for deletion on its own. With
 // manual set (the command that asks the owner) it takes part in the normal
 // keep rule and is labelled, so the confirmation shows it. Without it (the
@@ -151,7 +153,7 @@ func (s *syncer) autoPrune(p config.Profile, res *ProfileResult) {
 		say("removed %s (keeps %d)", oldBackups(removed), keep)
 	}
 	for _, id := range pl.Unfinished {
-		say("kept %s: from a sync that did not finish, so it is never pruned automatically (see `kunshi status`; `kunshi backup prune` can delete it)", id)
+		say("kept %s: from a run that did not finish, so it is never pruned automatically (see `kunshi status`; `kunshi backup prune` can delete it)", id)
 	}
 	if len(pl.Ignored) > 0 {
 		say("left alone in the backups folder (not backups): %s", strings.Join(pl.Ignored, ", "))
