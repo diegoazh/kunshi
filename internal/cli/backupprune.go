@@ -13,7 +13,9 @@ import (
 	"github.com/diegoazh/kunshi/internal/runlock"
 )
 
-const backupDefaults = "auto_prune: true, keep: 10"
+// backupDefaults is the default backups block as the notices print it, built
+// from the loader's own defaults so it cannot drift from them.
+var backupDefaults = fmt.Sprintf("auto_prune: %t, keep: %d", config.DefaultAutoPrune, config.DefaultKeep)
 
 func profilesWord(names []string) string {
 	if len(names) == 1 {
@@ -78,7 +80,7 @@ func runBackupPrune(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 	var profiles multi
 	var cfgPath string
 	var keep int
-	var dry, yes bool
+	var keepSet, dry, yes bool
 	fs.Var(&profiles, "profile", "prune only profile `NAME` (repeatable); a name that is not in the config prunes its leftover backups")
 	fs.IntVar(&keep, "keep", 0, "keep the newest `N` backups of each profile for this run (N >= 1), instead of its configured keep")
 	fs.BoolVar(&dry, "dry-run", false, "print the plan and delete nothing")
@@ -93,11 +95,11 @@ func runBackupPrune(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "keep" && keep < 1 {
-			keep = -1
+		if f.Name == "keep" {
+			keepSet = true
 		}
 	})
-	if keep < 0 {
+	if keepSet && keep < 1 {
 		fmt.Fprintln(stderr, "backup prune: --keep must be an integer >= 1")
 		return ExitError
 	}

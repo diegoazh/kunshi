@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/diegoazh/kunshi/internal/config"
 	"github.com/diegoazh/kunshi/internal/runlock"
 	"github.com/diegoazh/kunshi/internal/testutil"
 )
@@ -424,4 +426,13 @@ func TestBackupPruneSaysOneBackupInTheSingular(t *testing.T) {
 		t.Fatalf("code=%d\n%s", code, out)
 	}
 	has(t, "stdout", out, "personal: removed 1 backup (16 B)", "total: delete 1 backup (16 B)")
+}
+
+// The notice about the default backups block must say what the loader really
+// defaults to; it is built from the same constants.
+func TestBackupDefaultsNoticeMatchesTheConfigDefaults(t *testing.T) {
+	want := fmt.Sprintf("auto_prune: %t, keep: %d", config.DefaultAutoPrune, config.DefaultKeep)
+	if backupDefaults != want {
+		t.Fatalf("backupDefaults = %q, want %q", backupDefaults, want)
+	}
 }
