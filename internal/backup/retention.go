@@ -203,6 +203,10 @@ func Delete(state, profile, id string) error {
 		return err
 	}
 	defer root.Close()
+	// This check against the Lstat of plainBackupDir also catches a parent
+	// directory swapped between that Lstat and os.OpenRoot: the root then
+	// resolves a different tree, and what it opens is not the inspected
+	// directory. Do not drop it.
 	if opened, err := openedBackup(root, id); err != nil || !os.SameFile(st, opened) {
 		return fmt.Errorf("backup %s/%s changed while it was being opened; nothing was removed", profile, id)
 	}
