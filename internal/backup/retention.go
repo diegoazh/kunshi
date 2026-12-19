@@ -50,10 +50,7 @@ func ListIDs(state, profile string) (Listing, error) {
 	if !safeName.MatchString(profile) {
 		return l, fmt.Errorf("invalid profile name %q", profile)
 	}
-	ents, err := os.ReadDir(filepath.Join(state, "backups", profile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return l, nil
-	}
+	ents, err := readDirOrNone(filepath.Join(state, "backups"), filepath.Join(state, "backups", profile))
 	if err != nil {
 		return l, err
 	}
@@ -69,6 +66,36 @@ func ListIDs(state, profile string) (Listing, error) {
 	return l, nil
 }
 
+// readDir lists a directory; a variable so tests can make it report "not
+// exist" the way Windows does for a path through a file.
+var readDir = os.ReadDir
+
+// readDirOrNone lists the last of chain (each one inside the previous), and
+// returns no entries when it truly does not exist. Windows reports a path
+// that runs through a regular file as "not found", where Unix says "not a
+// directory"; so when the listing says not-exist, every folder of the chain
+// that is there must be a real directory, or it is an error, never "no
+// backups".
+func readDirOrNone(chain ...string) ([]fs.DirEntry, error) {
+	ents, err := readDir(chain[len(chain)-1])
+	if !errors.Is(err, fs.ErrNotExist) {
+		return ents, err
+	}
+	for _, d := range chain {
+		st, lerr := os.Lstat(d)
+		if errors.Is(lerr, fs.ErrNotExist) {
+			return nil, nil
+		}
+		if lerr != nil {
+			return nil, lerr
+		}
+		if !st.IsDir() || fsutil.IsReparsePoint(st) {
+			return nil, fmt.Errorf("%s is a link or not a directory", d)
+		}
+	}
+	return nil, nil
+}
+
 // isLinkEntry reports whether a directory entry is a link of any kind.
 func isLinkEntry(e fs.DirEntry) bool {
 	st, err := e.Info()
@@ -78,10 +105,7 @@ func isLinkEntry(e fs.DirEntry) bool {
 // ProfilesWithBackups lists the names of the directories directly under
 // <state>/backups, sorted. A missing directory is an empty list.
 func ProfilesWithBackups(state string) ([]string, error) {
-	ents, err := os.ReadDir(filepath.Join(state, "backups"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+	ents, err := readDirOrNone(filepath.Join(state, "backups"))
 	if err != nil {
 		return nil, err
 	}

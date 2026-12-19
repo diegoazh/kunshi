@@ -2,6 +2,7 @@ package backup
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -86,6 +87,47 @@ func TestListIDsFailsWhenTheProfileDirIsAFile(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(state, "backups", "work"), []byte("x"), 0o600))
 	if _, err := ListIDs(state, "work"); err == nil {
 		t.Error("no error")
+	}
+}
+
+func TestListingTreatsNotExistOverAFileAsAnError(t *testing.T) {
+	// Windows says "not found" for a path that runs through a file; inject it.
+	old := readDir
+	t.Cleanup(func() { readDir = old })
+	readDir = func(string) ([]os.DirEntry, error) { return nil, fs.ErrNotExist }
+
+	state := t.TempDir()
+	if l, err := ListIDs(state, "work"); err != nil || len(l.IDs) != 0 {
+		t.Errorf("truly missing: %v %v", l, err)
+	}
+	must(t, os.WriteFile(filepath.Join(state, "backups"), nil, 0o600))
+	if _, err := ListIDs(state, "work"); err == nil {
+		t.Error("backups as a file: no error")
+	}
+	if _, err := ProfilesWithBackups(state); err == nil {
+		t.Error("backups as a file: no error")
+	}
+	must(t, os.Remove(filepath.Join(state, "backups")))
+	must(t, os.MkdirAll(filepath.Join(state, "backups"), 0o700))
+	must(t, os.WriteFile(filepath.Join(state, "backups", "work"), nil, 0o600))
+	if _, err := ListIDs(state, "work"); err == nil {
+		t.Error("profile dir as a file: no error")
+	}
+	if l, err := ListIDs(state, "other"); err != nil || len(l.IDs) != 0 {
+		t.Errorf("missing profile: %v %v", l, err)
+	}
+}
+
+func TestReadDirOrNoneReportsAnUnexpectedLstatError(t *testing.T) {
+	old := readDir
+	t.Cleanup(func() { readDir = old })
+	readDir = func(string) ([]os.DirEntry, error) { return nil, fs.ErrNotExist }
+	f := filepath.Join(t.TempDir(), "f")
+	must(t, os.WriteFile(f, nil, 0o600))
+	if runtime.GOOS != "windows" { // "not a directory" on Unix, not a not-exist
+		if _, err := readDirOrNone(filepath.Join(f, "child")); err == nil {
+			t.Error("no error")
+		}
 	}
 }
 
