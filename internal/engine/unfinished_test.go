@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,6 +123,40 @@ func TestAnUnchangedSyncLeavesNoBackupAndNoMarker(t *testing.T) {
 	}
 }
 
+// snapshotTree reads every file under root (relative path -> content).
+func snapshotTree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return rerr
+		}
+		rel, _ := filepath.Rel(root, p)
+		out[rel] = string(b)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func sameTree(t *testing.T, before, after map[string]string) {
+	t.Helper()
+	if len(before) != len(after) {
+		t.Errorf("files changed: %d before, %d after", len(before), len(after))
+	}
+	for k, v := range before {
+		if got, ok := after[k]; !ok || got != v {
+			t.Errorf("%s changed (present=%v)", k, ok)
+		}
+	}
+}
+
 // If the marker cannot be written the sync stops before gentle-ai runs.
 func TestSyncStopsBeforeGentleAIWhenTheMarkerCannotBeWritten(t *testing.T) {
 	x := newT(t)
@@ -130,8 +165,10 @@ func TestSyncStopsBeforeGentleAIWhenTheMarkerCannotBeWritten(t *testing.T) {
 		calls++
 		return gaexec.Exec(ctx, o)
 	})
+	before := snapshotTree(t, x.workRoot)
+	var markedID string
 	old := markUnfinished
-	markUnfinished = func(string, string, string) error { return errors.New("disk says no") }
+	markUnfinished = func(_, _, id string) error { markedID = id; return errors.New("disk says no") }
 	t.Cleanup(func() { markUnfinished = old })
 	rep, _ := x.sync(SyncOptions{Profiles: []string{"work"}})
 	r := x.result(rep, "work")
@@ -141,6 +178,13 @@ func TestSyncStopsBeforeGentleAIWhenTheMarkerCannotBeWritten(t *testing.T) {
 	if len(x.ids("work")) != 0 {
 		t.Errorf("the unusable backup must be removed: %v", x.ids("work"))
 	}
+	if markedID == "" {
+		t.Fatal("the marker was never attempted")
+	}
+	if exists(filepath.Join(x.state, "backups", "work", markedID)) {
+		t.Errorf("the backup directory %s must be gone", markedID)
+	}
+	sameTree(t, before, snapshotTree(t, x.workRoot))
 }
 
 // A marker that cannot be removed is a warning, and the backup stays protected.
@@ -263,8 +307,10 @@ func TestAcceptStopsBeforeChangingFilesWhenTheMarkerCannotBeWritten(t *testing.T
 	x.syncPersonal()
 	path := x.writeConfig()
 	settings := rd(t, x.personalRoot+"/settings.json")
+	before := snapshotTree(t, x.personalRoot)
+	var markedID string
 	old := markUnfinished
-	markUnfinished = func(string, string, string) error { return errors.New("disk says no") }
+	markUnfinished = func(_, _, id string) error { markedID = id; return errors.New("disk says no") }
 	t.Cleanup(func() { markUnfinished = old })
 	ids := len(x.ids("personal"))
 	res, err := Accept(x.env, path, "personal")
@@ -274,6 +320,13 @@ func TestAcceptStopsBeforeChangingFilesWhenTheMarkerCannotBeWritten(t *testing.T
 	if rd(t, x.personalRoot+"/settings.json") != settings || len(x.ids("personal")) != ids {
 		t.Error("nothing may change and the unusable backup is removed")
 	}
+	if markedID == "" {
+		t.Fatal("the marker was never attempted")
+	}
+	if exists(filepath.Join(x.state, "backups", "personal", markedID)) {
+		t.Errorf("the backup directory %s must be gone", markedID)
+	}
+	sameTree(t, before, snapshotTree(t, x.personalRoot))
 }
 
 func TestAcceptFailedWithACompletedRestoreClearsTheMarker(t *testing.T) {
