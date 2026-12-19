@@ -104,12 +104,16 @@ func runBackupPrune(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 
-	lock, err := runlock.Acquire(rt.Env.StateDir)
-	if err != nil {
-		fmt.Fprintf(stderr, "backup prune: %v\n", err)
-		return ExitError
+	// Like sync --dry-run, a dry run writes nothing, so it takes no lock and
+	// works while another run holds it.
+	if !dry {
+		lock, err := runlock.Acquire(rt.Env.StateDir)
+		if err != nil {
+			fmt.Fprintf(stderr, "backup prune: %v\n", err)
+			return ExitError
+		}
+		defer lock.Release()
 	}
-	defer lock.Release()
 	cfg, err := config.Load(cfgPath, rt.Env.Home)
 	if err != nil {
 		fmt.Fprintf(stderr, "config: %v\n(see examples/config.yaml in the kunshi repository)\n", err)
@@ -184,8 +188,11 @@ func printPlan(w io.Writer, pl *engine.PrunePlan) {
 		}
 		for _, b := range r.Kept {
 			note := ""
-			if protected[b.ID] {
+			switch {
+			case b.ID == r.LastSync:
 				note = "  (last sync: always kept)"
+			case protected[b.ID]:
+				note = "  (protected: always kept)"
 			}
 			line("keep", b, note+unfinishedNote(b))
 		}

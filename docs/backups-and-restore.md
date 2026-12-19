@@ -57,7 +57,7 @@ A sync, and `accept`, mark the backup they take as soon as it exists, before gen
 kunshi backup prune [--profile NAME ...] [--keep N] [--dry-run] [--yes] [--config PATH]
 ```
 
-It works on every configured profile, or on the ones named with `--profile`, whatever `auto_prune` says. `--keep N` replaces each profile's `keep` for this run only. It first prints the plan, per profile what it keeps and what it would delete, with each backup's id, age and size, and the totals. Then it asks once, `Delete N backups (SIZE)? [y/N]`; the default is no. Without a terminal it deletes only with `--yes`, otherwise it prints the plan and exits 1. `--dry-run` only prints the plan. It takes the run lock, so it fails while a sync runs.
+It works on every configured profile, or on the ones named with `--profile`, whatever `auto_prune` says. `--keep N` replaces each profile's `keep` for this run only. It first prints the plan, per profile what it keeps and what it would delete, with each backup's id, age and size, and the totals. Then it asks once, `Delete N backups (SIZE)? [y/N]`; the default is no. Without a terminal it deletes only with `--yes`, otherwise it prints the plan and exits 1. `--dry-run` only prints the plan. It takes the run lock, so it fails while a sync runs, except with `--dry-run`, which writes nothing and takes no lock.
 
 Backup folders whose profile is not in the config (for example after `profile remove`) are listed as "not in the config" and are deleted only when you name them with `--profile NAME`; they keep `--keep` or 10, and the last-sync record, if one is left, still protects its backup.
 

@@ -134,7 +134,7 @@ Deletes old backups by hand. For each configured profile (or the ones named with
 
 A backup taken by a run that did not finish is shown with the label `(from a run that did not finish)`, on its `keep` or `delete` line. It follows the normal keep rule: it is deleted only when it is older than the newest `keep`, and only after you confirm or pass `--yes`, like any other backup in the plan. Automatic pruning after a sync never deletes it.
 
-Backup folders whose name is not a configured profile are listed as "not in the config" and deleted only when named with `--profile NAME` (they keep `--keep` or 10). Like `sync`, it adds a missing `backups` block with the defaults to the config first, and it takes the run lock: while another run holds it, it fails with the same message. Backups may contain tokens and a deletion is final. Details: [Backups and restore](/backups-and-restore#pruning-old-backups).
+Backup folders whose name is not a configured profile are listed as "not in the config" and deleted only when named with `--profile NAME` (they keep `--keep` or 10). Like `sync`, it adds a missing `backups` block with the defaults to the config first, and it takes the run lock: while another run holds it, it fails with the same message. `--dry-run` writes nothing, so like `sync --dry-run` it takes no lock and works while another run holds it (it still prints `would add backups settings to ...` for a missing block). Backups may contain tokens and a deletion is final. Details: [Backups and restore](/backups-and-restore#pruning-old-backups).
 
 ## accept
 
