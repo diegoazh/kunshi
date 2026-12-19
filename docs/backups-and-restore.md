@@ -19,7 +19,7 @@ For example `.claude.json` holds OAuth and session state. Keep the state directo
 :::
 
 - A sync that changes nothing deletes its own backup. Any change, `needs_review` or failure keeps it.
-- Old backups are pruned, see [Pruning old backups](#pruning-old-backups). The backup of the last sync is never pruned, and neither is the backup of a sync that [did not finish](#backups-of-a-sync-that-did-not-finish).
+- Old backups are pruned, see [Pruning old backups](#pruning-old-backups). The backup of the last sync is never pruned, and neither is the backup of a sync that [did not finish](#backups-of-a-run-that-did-not-finish).
 - If a sync fails after the backup, that profile is restored automatically and the others continue. Rollback restores whole files, so a write that a running agent made to the same file in between is lost. Avoid syncing during active sessions.
 
 ## Pruning old backups
