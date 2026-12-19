@@ -39,13 +39,19 @@ type BackupInfo struct {
 
 // ProfileRetention is the retention plan of one profile.
 type ProfileRetention struct {
-	Name      string
-	InConfig  bool
-	Keep      int
-	Kept      []BackupInfo // oldest first
-	Protected []string     // kept beyond Keep because the last sync recorded them
-	Drop      []BackupInfo // oldest first
-	Ignored   []string     // entries of the folder that are not backups; never touched
+	Name     string
+	InConfig bool
+	Keep     int
+	Kept     []BackupInfo // oldest first
+	// Protected are the backups kept beyond Keep only because they are
+	// protected: the backup the last sync recorded (LastSync) and any extra IDs
+	// the plan was asked to protect.
+	Protected []string
+	// LastSync is the backup the last-sync record names, when that is one of
+	// Protected; empty otherwise.
+	LastSync string
+	Drop     []BackupInfo // oldest first
+	Ignored  []string     // entries of the folder that are not backups; never touched
 	// Unfinished are the backups of syncs that did not finish. A plan for the
 	// automatic pruning leaves them out of Kept and Drop (never deleted, not
 	// counted against keep); the manual plan has them in Kept or Drop as well.
@@ -102,11 +108,16 @@ func planRetention(env Env, name string, keep int, extraProtect []string, opts p
 		}
 	}
 	protect := slices.Clone(extraProtect)
+	lastSync := ""
 	if ls := readLastSync(env, name); ls != nil && ls.BackupID != "" {
-		protect = append(protect, ls.BackupID)
+		lastSync = ls.BackupID
+		protect = append(protect, lastSync)
 	}
 	sel := backup.Select(ids, keep, protect...)
 	pl.Protected = sel.Protected
+	if slices.Contains(sel.Protected, lastSync) {
+		pl.LastSync = lastSync
+	}
 	info := func(id string) BackupInfo {
 		b := BackupInfo{ID: id}
 		b.Created, _ = backup.IDTime(id)

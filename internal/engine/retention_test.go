@@ -218,6 +218,27 @@ func TestSyncPruneFailsSoftWhenTheBackupsFolderCannotBeListed(t *testing.T) {
 	}
 }
 
+func TestPlanRetentionSeparatesTheLastSyncBackupFromTheExtraProtected(t *testing.T) {
+	x := newT(t)
+	x.seedBackups("work", oldIDs...)
+	wr(t, lastSyncPath(x.env, "work"), `{"status":"ok","backup_id":"`+oldIDs[0]+`"}`)
+	pl, err := planRetention(x.env, "work", 1, []string{oldIDs[1]}, planOptions{Manual: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(pl.Protected, []string{oldIDs[0], oldIDs[1]}) || pl.LastSync != oldIDs[0] {
+		t.Errorf("protected=%v lastSync=%q", pl.Protected, pl.LastSync)
+	}
+	// A last-sync backup that is among the newest is not kept because of it.
+	pl, err = planRetention(x.env, "work", 4, nil, planOptions{Manual: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pl.LastSync != "" || len(pl.Protected) != 0 {
+		t.Errorf("protected=%v lastSync=%q", pl.Protected, pl.LastSync)
+	}
+}
+
 func TestPlanRetentionProtectsTheBackupOfTheLastSync(t *testing.T) {
 	x := newT(t)
 	x.seedBackups("work", oldIDs...)
