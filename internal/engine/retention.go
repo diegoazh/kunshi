@@ -64,31 +64,40 @@ func (r ProfileRetention) DropSize() int64 {
 	return n
 }
 
+// planOptions selects how planRetention plans.
+type planOptions struct {
+	// Sizes measures the size of each backup in the plan.
+	Sizes bool
+	// Manual plans for the command that asks the owner. Unfinished backups then
+	// take part in the keep rule and are labelled. Left false (the automatic
+	// pruning) they are left out of the plan entirely.
+	Manual bool
+}
+
 // planRetention keeps the newest keep backups of a profile, plus the one its
 // last-sync record names and the extra IDs, and plans to delete the rest.
-// Sizes are measured only when asked.
+// Sizes are measured only when opts.Sizes is set.
 //
 // A backup of a run that did not finish is the only copy of the profile as it
-// was before that run, so it is never planned for deletion on its own. With
-// manual set (the command that asks the owner) it takes part in the normal
-// keep rule and is labelled, so the confirmation shows it. Without it (the
-// automatic pruning) it is left out of the plan altogether: not deleted and not
-// counted against keep. Either way it is listed in Unfinished.
-func planRetention(env Env, name string, keep int, extraProtect []string, sizes, manual bool) (ProfileRetention, error) {
+// was before that run, so it is never planned for deletion on its own. In both
+// modes it is listed in Unfinished. In manual mode it takes part in the normal
+// keep rule and is labelled, so the confirmation shows it. In automatic mode it
+// is left out of Kept and Drop altogether: never deleted, never counted
+// against keep.
+func planRetention(env Env, name string, keep int, extraProtect []string, opts planOptions) (ProfileRetention, error) {
 	pl := ProfileRetention{Name: name, Keep: keep}
 	l, err := backup.ListIDs(env.StateDir, name)
 	if err != nil {
 		return pl, err
 	}
 	pl.Ignored = l.Ignored
-	ids := l.IDs
-	if !manual {
-		ids = nil
-	}
+	var ids []string // the backups the keep rule applies to
 	for _, id := range l.IDs {
-		if backup.IsUnfinished(env.StateDir, name, id) {
+		unfinished := backup.IsUnfinished(env.StateDir, name, id)
+		if unfinished {
 			pl.Unfinished = append(pl.Unfinished, id)
-		} else if !manual {
+		}
+		if !unfinished || opts.Manual {
 			ids = append(ids, id)
 		}
 	}
@@ -102,7 +111,7 @@ func planRetention(env Env, name string, keep int, extraProtect []string, sizes,
 		b := BackupInfo{ID: id}
 		b.Created, _ = backup.IDTime(id)
 		b.Unfinished = slices.Contains(pl.Unfinished, id)
-		if sizes {
+		if opts.Sizes {
 			b.Size, b.SizeErr = backupSize(env.StateDir, name, id)
 			if b.SizeErr != nil {
 				b.Size = 0
@@ -119,7 +128,7 @@ func planRetention(env Env, name string, keep int, extraProtect []string, sizes,
 	return pl, nil
 }
 
-// plural is "1 old backup" or "3 old backups".
+// oldBackups is "1 old backup" or "3 old backups".
 func oldBackups(n int) string {
 	if n == 1 {
 		return "1 old backup"
@@ -136,7 +145,7 @@ func oldBackups(n int) string {
 func (s *syncer) autoPrune(p config.Profile, res *ProfileResult) {
 	say := func(format string, a ...any) { res.Lines = append(res.Lines, fmt.Sprintf(format, a...)) }
 	keep := p.KeepBackups()
-	pl, err := planRetention(s.env, p.Name, keep, []string{res.BackupID}, false, false)
+	pl, err := planRetention(s.env, p.Name, keep, []string{res.BackupID}, planOptions{})
 	if err != nil {
 		say("warning: could not list the backups to prune (%s)", failureReason(err))
 		return
@@ -240,7 +249,7 @@ func PlanPrune(env Env, cfg *config.Config, opts PruneOptions) (*PrunePlan, erro
 			keep = config.DefaultKeep
 		}
 		named[n] = true
-		r, err := planRetention(env, n, keep, nil, true, true)
+		r, err := planRetention(env, n, keep, nil, planOptions{Sizes: true, Manual: true})
 		if err != nil {
 			return nil, fmt.Errorf("profile %s: %w", n, err)
 		}

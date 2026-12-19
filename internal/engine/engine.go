@@ -278,10 +278,10 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 		// Marked before anything else runs: if this sync is killed, the backup
 		// says so and automatic pruning leaves it alone.
 		if err := markUnfinished(s.env.StateDir, p.Name, m.ID); err != nil {
-			id := m
-			m = nil // nothing has changed yet, so there is nothing to roll back
-			if rerr := backup.Remove(s.env.StateDir, p.Name, id.ID); rerr != nil {
-				say("warning: could not remove the unusable backup %s: %s", id.ID, failureReason(rerr))
+			taken := m
+			m = nil // clearing m skips the rollback: nothing has changed yet
+			if rerr := backup.Remove(s.env.StateDir, p.Name, taken.ID); rerr != nil {
+				say("warning: could not remove the unusable backup %s: %s", taken.ID, failureReason(rerr))
 			}
 			return fail(fmt.Errorf("backup: could not mark it as unfinished: %w", err))
 		}
