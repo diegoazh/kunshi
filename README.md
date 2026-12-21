@@ -6,7 +6,17 @@
 
 **Run gentle-ai in every profile.**
 
-Sync every install of Claude Code, Codex or OpenCode, like `~/.claude` and `~/.claude-work`, with the stock [Gentle AI™](https://github.com/Gentleman-Programming/gentle-ai) CLI (`gentle-ai`). kunshi runs it once per install and keeps a backup before each run.
+Do you have a personal and a work Claude Code on the same machine? [Gentle AI™](https://github.com/Gentleman-Programming/gentle-ai) sets up one of them. kunshi keeps them all up to date with one command:
+
+```sh
+kunshi sync
+```
+
+- **One command for every install**, instead of repeating the setup by hand.
+- **Each one keeps its own rules**, such as a different output style for work.
+- **A backup before every change.** If an update fails, that install goes back to how it was.
+
+Works with Claude Code, Codex and OpenCode. If you have only one install of each, you don't need it.
 
 > **Independent community tool.** kunshi is not affiliated with, endorsed by, or supported by Gentle AI or its maintainers. Gentle AI™ is a trademark of Alan Buscaglia.
 >
