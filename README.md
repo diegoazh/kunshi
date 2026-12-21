@@ -1,3 +1,4 @@
+<!-- Gentle Hub listing icon: <img src="docs/public/brand/icon-256.png" alt="kunshi"> -->
 <h1 align="center">
   <img src="docs/public/brand/logo-light.svg#gh-light-mode-only" alt="kunshi" width="320">
   <img src="docs/public/brand/logo-dark.svg#gh-dark-mode-only" alt="kunshi" width="320">
