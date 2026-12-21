@@ -23,12 +23,31 @@ You do not have to write it by hand: [`kunshi init`](/commands#init) creates it 
 | `root` | Config root of the installation, for example `~/.claude-work`. |
 | `default` | At most one per agent. Its root must be the agent's default root (see below). A default profile runs with your real `HOME`. |
 | `post_rules` | Optional rules applied after gentle-ai ran. |
+| `backups` | Pruning of this profile's old backups; see below. kunshi writes it for you. |
 
 `kunshi profile add` also refuses a root that another profile already uses. Roots under your home are written as `~/...`.
 
 Default roots: Claude Code `~/.claude`, Codex `~/.codex`, OpenCode `~/.config/opencode`.
 
 A profile root must be a real directory. A symlink (or, on Windows, a junction) is refused: configure the real directory.
+
+## Backups settings
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `backups.auto_prune` | `true` | After a sync of this profile ends `ok`, delete its older backups beyond the newest `keep`. `false` turns it off. |
+| `backups.keep` | `10` | How many of the newest backups to keep. An integer of at least 1; `0` or less is an error that names the profile. |
+
+```yaml
+profiles:
+  - name: personal
+    root: ~/.claude
+    backups:
+      auto_prune: true
+      keep: 10
+```
+
+Auto-pruning is on by default. The backup of the profile's last sync is always kept, and nothing is pruned after a failed or `needs_review` sync. `kunshi init`, `profile add` and `profile discover` write this block for every profile they create, and `sync` and `backup prune` add it to profiles that lack it (existing values are never rewritten). See [Backups and restore](/backups-and-restore#pruning-old-backups).
 
 ## Post-rules
 

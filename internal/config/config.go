@@ -54,10 +54,62 @@ type Profile struct {
 	Root      string    `yaml:"root"`
 	Default   bool      `yaml:"default,omitempty"`
 	PostRules PostRules `yaml:"post_rules"`
+	// Backups holds the pruning settings; nil when the block is missing (or
+	// empty), which means the defaults.
+	Backups *BackupSettings `yaml:"backups,omitempty"`
 
 	// Driver and Rules are set by Parse.
 	Driver agents.Driver `yaml:"-"`
 	Rules  agents.Rules  `yaml:"-"`
+}
+
+// Defaults of the per-profile backups block.
+const (
+	DefaultAutoPrune = true
+	DefaultKeep      = 10
+)
+
+// BackupSettings is the backups block of a profile. A missing key means the
+// default.
+type BackupSettings struct {
+	AutoPrune *bool `yaml:"auto_prune,omitempty"`
+	Keep      *Keep `yaml:"keep,omitempty"`
+}
+
+// Keep is a backup count. It decodes only a YAML integer: yaml.v3 would
+// otherwise truncate 2.5 to 2.
+type Keep int
+
+// UnmarshalYAML implements yaml.Unmarshaler.
+func (k *Keep) UnmarshalYAML(n *yaml.Node) error {
+	if n.ShortTag() != "!!int" {
+		return fmt.Errorf("line %d: backups.keep must be an integer >= 1, got %q", n.Line, n.Value)
+	}
+	var v int
+	if err := n.Decode(&v); err != nil {
+		return err
+	}
+	*k = Keep(v)
+	return nil
+}
+
+// HasBackupsBlock reports whether the profile's config has a backups block.
+func (p Profile) HasBackupsBlock() bool { return p.Backups != nil }
+
+// AutoPrune reports whether a successful sync prunes this profile's old backups.
+func (p Profile) AutoPrune() bool {
+	if p.Backups == nil || p.Backups.AutoPrune == nil {
+		return DefaultAutoPrune
+	}
+	return *p.Backups.AutoPrune
+}
+
+// KeepBackups is how many of the newest backups pruning keeps.
+func (p Profile) KeepBackups() int {
+	if p.Backups == nil || p.Backups.Keep == nil {
+		return DefaultKeep
+	}
+	return int(*p.Backups.Keep)
 }
 
 // AgentProfile returns the profile in the form drivers take.
@@ -217,6 +269,9 @@ func (c *Config) validate() error {
 		}
 		if err := p.PostRules.validate(); err != nil {
 			return fmt.Errorf("profile %q: %w", p.Name, err)
+		}
+		if p.Backups != nil && p.Backups.Keep != nil && *p.Backups.Keep < 1 {
+			return fmt.Errorf("profile %q: backups.keep must be an integer >= 1, got %d", p.Name, *p.Backups.Keep)
 		}
 	}
 	return nil

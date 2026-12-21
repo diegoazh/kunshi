@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -258,5 +259,49 @@ func profileNode(np NewProfile, home string) *yaml.Node {
 	if np.Default {
 		n.Content = append(n.Content, scalar("default"), &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
 	}
+	n.Content = append(n.Content, scalar("backups"), defaultBackupsNode())
 	return n
+}
+
+// defaultBackupsNode is the backups block with the defaults.
+func defaultBackupsNode() *yaml.Node {
+	return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{
+		scalar("auto_prune"), {Kind: yaml.ScalarNode, Tag: "!!bool", Value: strconv.FormatBool(DefaultAutoPrune)},
+		scalar("keep"), {Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.Itoa(DefaultKeep)},
+	}}
+}
+
+// EnsureBackups writes the backups block with the defaults into every profile
+// of the config file that has none, and returns those profile names in order.
+// Existing blocks and values are never touched; comments and key order
+// survive. When no profile lacks the block the file is not written.
+func EnsureBackups(path, home string) (added []string, err error) {
+	err = editFile(path, home, func(top *yaml.Node) (bool, error) {
+		seq := yamledit.Child(top, "profiles", false)
+		if seq == nil || seq.Kind != yaml.SequenceNode {
+			return false, nil
+		}
+		for _, p := range seq.Content {
+			if p.Kind != yaml.MappingNode {
+				continue
+			}
+			name := yamledit.Child(p, "name", false)
+			if cur := yamledit.Child(p, "backups", false); cur != nil {
+				if cur.Kind != yaml.ScalarNode || cur.Tag != "!!null" {
+					continue
+				}
+				*cur = *defaultBackupsNode() // an empty "backups:" counts as missing
+			} else {
+				p.Content = append(p.Content, scalar("backups"), defaultBackupsNode())
+			}
+			if name != nil {
+				added = append(added, name.Value)
+			}
+		}
+		return len(added) > 0, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return added, nil
 }

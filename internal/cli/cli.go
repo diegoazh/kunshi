@@ -37,6 +37,7 @@ const usageBody = `usage:
   kunshi sync [--profile NAME ...] [--dry-run] [--config PATH]
   kunshi status [--profile NAME ...] [--config PATH]
   kunshi restore --profile NAME --backup ID [--config PATH]
+  kunshi backup prune [--profile NAME ...] [--keep N] [--dry-run] [--yes] [--config PATH]
   kunshi accept --profile NAME [--config PATH]
   kunshi version
   kunshi help
@@ -58,6 +59,13 @@ commands:
            gentle-ai's --dry-run, writes nothing and reports what post-rules would do.
   status   per profile: last sync, post-rule drift in the current files, backups.
   restore  put back the files of a backup taken by this tool (hashes verified first).
+  backup   prune: delete old backups. A sync already does it for each profile that has
+           backups.auto_prune on (the default), keeping the newest backups.keep (default 10);
+           the backup of the last sync is always kept, and a backup of a sync that did
+           not finish is never auto-pruned (status names it). 'backup prune' does it by hand: it
+           prints what it keeps and deletes, asks once (or needs --yes without a terminal),
+           and --keep N overrides the config for that run. A folder of backups whose profile
+           is not in the config is deleted only when named with --profile NAME.
   version  print 'kunshi <version>'; needs no config.
   accept   after reading a needs_review report, record it in the config (undecided
            instruction-file blocks become drop_blocks, plus whatever the agent's own
@@ -224,6 +232,8 @@ func Run(ctx context.Context, args []string, rt Runtime, stdout, stderr io.Write
 		return runInit(rt, rest, stdout, stderr)
 	case "profile":
 		return runProfile(rt, rest, stdout, stderr)
+	case "backup":
+		return runBackup(rt, rest, stdout, stderr)
 	case "sync", "status", "restore", "accept":
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n\n%s", cmd, usage())
@@ -269,6 +279,10 @@ func Run(ctx context.Context, args []string, rt Runtime, stdout, stderr io.Write
 			return ExitError
 		}
 		defer lock.Release()
+	}
+	if cmd == "sync" {
+		// Before any gentle-ai run or pruning, and under the lock for a real sync.
+		ensureBackupSettings(rt, cfg, f.config, f.dryRun, stdout, stderr)
 	}
 	switch cmd {
 	case "sync":
@@ -368,6 +382,9 @@ func runStatus(rt Runtime, cfg *config.Config, f cmdFlags, stdout, stderr io.Wri
 			fmt.Fprintf(stdout, "  drift: %s\n", d)
 		}
 		fmt.Fprintf(stdout, "  backups: %s\n", orNone(s.Backups))
+		for _, id := range s.Unfinished {
+			fmt.Fprintf(stdout, "  backup %s is from a run that did not finish; restore it with kunshi restore --profile %s --backup %s if the profile looks wrong\n", id, s.Name, id)
+		}
 	}
 	return code
 }

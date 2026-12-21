@@ -979,7 +979,9 @@ type lockProbe struct {
 func (p *lockProbe) Read(b []byte) (int, error) {
 	l, err := runlock.Acquire(p.state)
 	p.errs = append(p.errs, err)
-	l.Release()
+	if err == nil {
+		l.Release()
+	}
 	return p.r.Read(b)
 }
 
@@ -1057,6 +1059,44 @@ func TestProfileAddReadsTheConfigOnlyUnderTheLock(t *testing.T) {
 		code, _, errOut := x.run("profile", "add", "a", "--root", x.home+"/r", "--config", cfg)
 		if code != ExitError || !strings.Contains(errOut, "another kunshi run holds") {
 			t.Errorf("%s: code=%d err=%q", name, code, errOut)
+		}
+	}
+}
+
+// Like `profile add`, `profile discover` and `profile list` read the config
+// only under the lock, and release it before asking anything. With another run
+// holding the lock, a missing or unreadable config must not be reported: the
+// lock is, with the same exit code as the other commands.
+func TestDiscoverAndListReadTheConfigOnlyUnderTheLock(t *testing.T) {
+	x := newFx(t)
+	lock, err := runlock.Acquire(x.dir + "/state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	garbage := filepath.Join(x.dir, "garbage.yaml")
+	if err := os.WriteFile(garbage, []byte("profiles: [oops"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []string{"discover", "list"} {
+		for name, cfg := range map[string]string{"valid": x.cfg, "missing": x.newCfg(), "garbage": garbage} {
+			code, out, errOut := x.run("profile", sub, "--config", cfg)
+			if code != ExitError || !strings.Contains(errOut, "profile "+sub+": another kunshi run holds") ||
+				strings.Contains(errOut, "config:") || strings.Contains(errOut, "kunshi init") || out != "" {
+				t.Errorf("%s %s: code=%d out=%q err=%q", sub, name, code, out, errOut)
+			}
+		}
+	}
+}
+
+// Once the lock is free again both commands read the config as before,
+// including the hint for a missing one.
+func TestDiscoverAndListStillReportAMissingConfigWithoutTheLockHeld(t *testing.T) {
+	x := newFx(t)
+	for _, sub := range []string{"discover", "list"} {
+		code, _, errOut := x.run("profile", sub, "--config", x.newCfg())
+		if code != ExitError || !strings.Contains(errOut, "profile "+sub+": config:") || !strings.Contains(errOut, "run `kunshi init` to create it") {
+			t.Errorf("%s: code=%d err=%q", sub, code, errOut)
 		}
 	}
 }

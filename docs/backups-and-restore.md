@@ -19,8 +19,55 @@ For example `.claude.json` holds OAuth and session state. Keep the state directo
 :::
 
 - A sync that changes nothing deletes its own backup. Any change, `needs_review` or failure keeps it.
-- Backups are **never pruned automatically**. Delete old ones yourself: `rm -r <state dir>/backups/<profile>/<id>`. (Pruning is on the [Roadmap](/roadmap).)
+- Old backups are pruned, see [Pruning old backups](#pruning-old-backups). The backup of the last sync is never pruned, and neither is the backup of a sync that [did not finish](#backups-of-a-run-that-did-not-finish).
 - If a sync fails after the backup, that profile is restored automatically and the others continue. Rollback restores whole files, so a write that a running agent made to the same file in between is lost. Avoid syncing during active sessions.
+
+## Pruning old backups
+
+**Auto-pruning is on by default and keeps the newest 10 backups of each profile.** After a sync of a profile ends `ok`, kunshi deletes that profile's older backups beyond the newest `keep`. The backup the sync just took counts as the newest. Nothing is pruned after a failed sync (every backup is kept), after a rollback or when the sync ends `needs_review`, because something is still undecided then.
+
+Each profile has its own settings in the config, and kunshi writes them for you (see [Configuration](/configuration#backups-settings)):
+
+```yaml
+profiles:
+  - name: personal
+    root: ~/.claude
+    backups:
+      auto_prune: true
+      keep: 10
+```
+
+To turn automatic pruning off for a profile set `auto_prune: false`. `keep` is an integer of at least 1; `0` or a negative number is a config error.
+
+**The backup named by the profile's last-sync record (the one `status` prints) is always kept**, even when it is older than the newest `keep`. A sync that changed nothing deletes its own backup, as before.
+
+The report of a sync says `removed 3 old backups (keeps 10)` and says nothing when nothing was removed. A backup that cannot be deleted is a warning, not a failed sync.
+
+### Backups of a run that did not finish
+
+A sync, and `accept`, mark the backup they take as soon as it exists, before gentle-ai runs or any file changes: it writes a small file named `unfinished` inside the backup folder. The run removes the marker when it reaches its end: it ended `ok`, it ended `needs_review`, or it failed and the rollback completed. If the run is killed (a crash, a power cut, Ctrl+C at the wrong moment), or if the rollback itself fails or is interrupted, the marker stays. That backup is then the only copy of the profile as it was before the half-written run.
+
+**Automatic pruning never deletes a marked backup.** It does not count against `keep` either: the newest `keep` unmarked backups are kept as usual, and the marked ones stay on top of them. The report of a sync names each one it keeps. A marked backup is still an ordinary backup: `restore` accepts it, and the marker is ignored. `restore` does not remove the marker.
+
+`kunshi status` prints a line for each marked backup, with the command to restore it. `kunshi backup prune` shows it with the label `(from a run that did not finish)` and applies the normal keep rule to it, so it is deleted only when it is older than the newest `keep` and you confirm (or pass `--yes`). Read the label before you confirm: after a crash the backup may be the one you want to restore.
+
+### Pruning by hand
+
+```sh
+kunshi backup prune [--profile NAME ...] [--keep N] [--dry-run] [--yes] [--config PATH]
+```
+
+It works on every configured profile, or on the ones named with `--profile`, whatever `auto_prune` says. `--keep N` replaces each profile's `keep` for this run only. It first prints the plan, per profile what it keeps and what it would delete, with each backup's id, age and size, and the totals. Then it asks once, `Delete N backups (SIZE)? [y/N]`; the default is no. Without a terminal it deletes only with `--yes`, otherwise it prints the plan and exits 1. `--dry-run` only prints the plan. It takes the run lock, so it fails while a sync runs, except with `--dry-run`, which writes nothing and takes no lock.
+
+Backup folders whose profile is not in the config (for example after `profile remove`) are listed as "not in the config" and are deleted only when you name them with `--profile NAME`; they keep `--keep` or 10, and the last-sync record, if one is left, still protects its backup.
+
+### What pruning deletes
+
+Only folders that are direct children of `<state dir>/backups/<profile>/` and are named like a backup id (`20261203T190422Z`, `-2` after a collision). Anything else in that folder (a file, a folder with another name, a link) is left alone and reported. Each folder is removed through a directory handle that never follows a link or a Windows junction, and the path is checked again right before each deletion.
+
+The first time a sync or `backup prune` finds a profile without the `backups` block it adds the block with the defaults (comments and key order are kept), prints one line saying so and does it before it runs or deletes anything. `sync --dry-run` writes nothing and says what it would add. When the config cannot be written the defaults are used and a warning is printed.
+
+Backups may contain tokens, so deleting one is final: there is no trash.
 
 ## Restoring by hand
 

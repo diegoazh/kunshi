@@ -61,15 +61,26 @@ func lockedAdd(rt Runtime, cfgPath string, nps []config.NewProfile) (added []con
 	return added, err
 }
 
-// loadForEdit reads the config for a profile command. A missing file gets a
-// pointer to `kunshi init`.
+// loadForEdit reads the config for a profile command, under the run lock and
+// only for as long as the read takes: a read outside it could hold the file
+// open while another run renames over it (Windows refuses that rename). A held
+// lock is reported instead of the config. A missing file gets a pointer to
+// `kunshi init`.
 func loadForEdit(rt Runtime, path string, stderr io.Writer, cmd string) (*config.Config, bool) {
-	cfg, err := config.Load(path, rt.Env.Home)
-	if err == nil {
+	var cfg *config.Config
+	var loadErr error
+	if err := locked(rt, func() error {
+		cfg, loadErr = config.Load(path, rt.Env.Home)
+		return nil
+	}); err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", cmd, err)
+		return nil, false
+	}
+	if loadErr == nil {
 		return cfg, true
 	}
-	fmt.Fprintf(stderr, "%s: config: %v\n", cmd, err)
-	if errors.Is(err, os.ErrNotExist) {
+	fmt.Fprintf(stderr, "%s: config: %v\n", cmd, loadErr)
+	if errors.Is(loadErr, os.ErrNotExist) {
 		fmt.Fprintln(stderr, "run `kunshi init` to create it")
 	}
 	return nil, false

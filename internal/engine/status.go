@@ -18,6 +18,8 @@ type ProfileStatus struct {
 	LastSync *LastSync
 	Drift    []string // post-rule drift found in the current files
 	Backups  []string
+	// Unfinished are the backups taken by a run that did not finish.
+	Unfinished []string
 }
 
 // Status reports, per profile, the last sync, drift from the configured
@@ -36,6 +38,11 @@ func Status(env Env, cfg *config.Config, names []string) ([]ProfileStatus, error
 		st.LastSync = readLastSync(env, p.Name)
 		if st.Backups, err = backup.List(env.StateDir, p.Name); err != nil {
 			return nil, err
+		}
+		for _, id := range st.Backups {
+			if backup.IsUnfinished(env.StateDir, p.Name, id) {
+				st.Unfinished = append(st.Unfinished, id)
+			}
 		}
 		st.Drift = drift(env, cfg, p, st.LastSync)
 		out = append(out, st)

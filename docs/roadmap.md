@@ -2,7 +2,6 @@
 
 kunshi, a companion for Gentle AI™, is pre-1.0. These are plans, not promises, and their order is not fixed.
 
-- **Prune old backups.** Backups are never removed automatically today; a way to remove old ones safely is planned.
 - **Clearer messages when gentle-ai output only reorders settings.** A run that only reorders keys should say so plainly.
 - **Reject overlapping profile roots.** Two profiles whose roots contain one another should be refused at config load.
 - **Dry run of a never-synced extra profile.** It reports `FAILED` today because the instruction file does not exist yet; it should explain or handle that case.

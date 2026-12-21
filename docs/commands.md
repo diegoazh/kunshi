@@ -11,6 +11,7 @@ kunshi profile remove NAME [--config PATH]
 kunshi sync [--profile NAME ...] [--dry-run] [--config PATH]
 kunshi status [--profile NAME ...] [--config PATH]
 kunshi restore --profile NAME --backup ID [--config PATH]
+kunshi backup prune [--profile NAME ...] [--keep N] [--dry-run] [--yes] [--config PATH]
 kunshi accept --profile NAME [--config PATH]
 kunshi version
 kunshi help
@@ -20,7 +21,7 @@ kunshi help
 
 A config with no profiles is valid, but `sync` and `status` refuse it with "no profiles configured; add one with `kunshi profile discover` or `kunshi profile add NAME --root PATH`".
 
-`--profile` can be repeated for `sync` and `status`. `restore` and `accept` need exactly one. `--config` defaults to `~/.config/kunshi/config.yaml`.
+`--profile` can be repeated for `sync`, `status` and `backup prune`. `restore` and `accept` need exactly one. `--config` defaults to `~/.config/kunshi/config.yaml`.
 
 ## Exit codes
 
@@ -93,7 +94,7 @@ kunshi profile remove NAME
 
 Removes the profile from the config and nothing else: not its folder, not the state directory, not its backups (they stay in the state directory). Removing the last profile is allowed; an unknown name is an error.
 
-All profile commands and `init` take the same run lock as `accept` around the edit, so two of them (or a `sync`) never overwrite each other's change; a second one fails at once and names the holder. When `init` or `profile discover` would ask questions, they check the lock first and fail before the first one, so your answers are never lost to a running `sync`; the lock is not held while you answer, only for the write. They edit the file in place: comments and key order are kept (quoting and blank lines may be normalized), the file keeps its mode, the result is validated with the same parser as every other command before an atomic replace, and on any error the file is untouched.
+All profile commands and `init` take the same run lock as `accept` around the edit, so two of them (or a `sync`) never overwrite each other's change; a second one fails at once and names the holder. When `init` or `profile discover` would ask questions, they check the lock first and fail before the first one, so your answers are never lost to a running `sync`; the lock is not held while you answer, only for the write. `profile discover` and `profile list` also take it, briefly, to read the config, so while another run holds it they fail with the same message. They edit the file in place: comments and key order are kept (quoting and blank lines may be normalized), the file keeps its mode, the result is validated with the same parser as every other command before an atomic replace, and on any error the file is untouched.
 
 ## sync
 
@@ -103,11 +104,15 @@ Runs `gentle-ai sync --agent <agent>` for each profile (default profile first, t
 
 A sync that changes nothing says `instruction_file: unchanged` and deletes its own backup. Any change, `needs_review` or failure keeps it.
 
+After a profile ends `ok`, the sync prunes that profile's old backups when its `backups.auto_prune` is on (the default): it keeps the newest `backups.keep` (10 by default) and always the backup of the last sync, and reports `removed 3 old backups (keeps 10)`. A profile that ends failed, rolled back or `needs_review` is never pruned. A sync that finds profiles without a `backups` block adds it with the defaults before it runs anything and prints one line (`added backups settings to profiles personal, work (auto_prune: true, keep: 10); edit <config path> to change them`); with `--dry-run` it writes nothing and says `would add backups settings to ...`.
+
 `sync` (not `--dry-run`) takes a lock: a second concurrent run fails at once and names the holder's pid. Ctrl+C and SIGTERM (and SIGHUP on Unix unless it was ignored when the process started) cancel the run, roll back the running profile, remove its temporary home and exit 1; profiles that had not started are reported as skipped.
 
 ## status
 
 Per profile: the last sync (time, status, gentle-ai version, backup id or "no backup kept (nothing changed)"), post-rule drift in the current files, and the available backups. It never writes and takes no lock.
+
+When a backup was taken by a run that did not finish (it was killed, or its rollback failed), `status` adds a line for it: `backup 20261218T101500Z is from a run that did not finish; restore it with kunshi restore --profile NAME --backup 20261218T101500Z if the profile looks wrong`. That line is a note, not drift, and does not change the exit code: a last sync that failed or never finished already gives exit 2, and a later sync that ended well leaves the profile in a known state. See [Backups of a run that did not finish](/backups-and-restore#backups-of-a-run-that-did-not-finish).
 
 A last sync that failed or never finished is reported as drift (exit 2). The record cannot tell a sync running right now from one that was interrupted, so check for a running process before restoring. Items a sync held out of the instruction file are reported from the pending record until `accept` resolves them.
 
@@ -118,6 +123,18 @@ kunshi restore --profile NAME --backup ID
 ```
 
 Puts back exactly the files of a backup this tool took, after verifying every SHA-256, writing only inside the profile's configured paths. It never prunes and never removes the backup. The full rules are on [Backups and restore](/backups-and-restore).
+
+## backup prune
+
+```sh
+kunshi backup prune [--profile NAME ...] [--keep N] [--dry-run] [--yes] [--config PATH]
+```
+
+Deletes old backups by hand. For each configured profile (or the ones named with `--profile`) it keeps the newest `keep` backups of the config, or `--keep N` (an integer of at least 1) for this run only, and always the backup of the profile's last sync. It ignores `auto_prune`: running it is the request. It prints the plan first, per profile what it keeps and what it would delete with each backup's id, age (for example `48 days old`) and size, plus the counts and sizes per profile and in total, and then asks `Delete N backups (SIZE)? [y/N]` (default no) on a terminal. Without a terminal it needs `--yes`, otherwise it prints the plan and a hint and exits 1 without deleting. `--dry-run` prints the plan and deletes nothing. With nothing to delete it says so and exits 0. If a backup cannot be deleted the others still go, a warning names it and the exit code is 1.
+
+A backup taken by a run that did not finish is shown with the label `(from a run that did not finish)`, on its `keep` or `delete` line. It follows the normal keep rule: it is deleted only when it is older than the newest `keep`, and only after you confirm or pass `--yes`, like any other backup in the plan. Automatic pruning after a sync never deletes it.
+
+Backup folders whose name is not a configured profile are listed as "not in the config" and deleted only when named with `--profile NAME` (they keep `--keep` or 10). Like `sync`, it adds a missing `backups` block with the defaults to the config first, and it takes the run lock: while another run holds it, it fails with the same message. `--dry-run` writes nothing, so like `sync --dry-run` it takes no lock and works while another run holds it (it still prints `would add backups settings to ...` for a missing block). Backups may contain tokens and a deletion is final. Details: [Backups and restore](/backups-and-restore#pruning-old-backups).
 
 ## accept
 

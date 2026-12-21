@@ -35,7 +35,7 @@ People who use gentle-ai and keep more than one installation of the same agent, 
 - It does not install or update gentle-ai.
 - It makes no network connections of its own and does not publish or sync anything to any cloud.
 - Restore never writes through a link to anywhere outside the profile's configured paths (the one exception is a profile root that is itself a link, which it follows so a backup can still be put back).
-- It does not prune old backups yet.
+- Prunes old backups: automatically after a successful sync (on by default, the newest 10 per profile), or by hand with `backup prune`.
 
 ## Requirements
 
@@ -122,6 +122,7 @@ Unknown keys are an error. Ready-to-copy files are in [`examples/`](examples/): 
 | `sync [--profile NAME ...] [--dry-run] [--config PATH]` | Run gentle-ai for each profile, then its post-rules. `--dry-run` previews. |
 | `status [--profile NAME ...] [--config PATH]` | Last sync, post-rule drift and available backups. Never writes. |
 | `restore --profile NAME --backup ID [--config PATH]` | Put back the files of a backup, hashes verified first. |
+| `backup prune [--profile NAME ...] [--keep N] [--dry-run] [--yes] [--config PATH]` | Delete old backups: prints what it keeps and deletes, then asks once. `--keep N` overrides the config for this run. |
 | `accept --profile NAME [--config PATH]` | Record what you reviewed after a run that ended with exit code 2. |
 | `version` | Print `kunshi <version>`. Needs no config. |
 | `help` | Usage. Add `-h` to a command to list its options. |
@@ -130,7 +131,20 @@ Exit codes: `0` ok, `1` error (a failed profile is restored from its backup), `2
 
 ## Backups and restore
 
-Before a sync that may change a profile, the files the agent's driver lists are copied to `<state dir>/backups/<profile>/<UTC timestamp>/` with a SHA-256 manifest. A sync that changes nothing deletes its own backup. **Backups may contain tokens and are never pruned automatically**: keep the state directory private and delete old backups yourself.
+Before a sync that may change a profile, the files the agent's driver lists are copied to `<state dir>/backups/<profile>/<UTC timestamp>/` with a SHA-256 manifest. A sync that changes nothing deletes its own backup. **Backups may contain tokens**: keep the state directory private.
+
+Old backups are pruned. After a sync that ends `ok`, kunshi keeps the newest `keep` backups of that profile (10 by default) and deletes the rest; the backup recorded by the last sync is always kept. Auto-pruning is on by default. Each profile has its own settings, which kunshi writes into the config for you:
+
+```yaml
+profiles:
+  - name: personal
+    root: ~/.claude
+    backups:
+      auto_prune: true   # false turns automatic pruning off for this profile
+      keep: 10           # integer >= 1
+```
+
+Nothing is pruned after a failed sync or one that ends `needs_review`. `kunshi backup prune` does it by hand for every profile or the ones named with `--profile`, and shows what it would delete first.
 
 ```sh
 kunshi status --profile NAME

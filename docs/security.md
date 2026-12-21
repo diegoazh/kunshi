@@ -28,7 +28,7 @@ How to report a vulnerability is in [SECURITY.md](https://github.com/diegoazh/ku
 - A link that `restore` creates points where the backup says. This cannot be judged, so every created link is reported with its target. Read those lines if the backup directory is not entirely yours.
 - Another process of the same user that changes a profile while a sync or restore runs is not defended against. Pruning and temporary-home removal are hardened against swapped directories (tested on unix); the file writes of a restore still go by path.
 - Rollback restores whole files; a concurrent write by a running agent to the same file is lost.
-- Backups are never pruned and may contain tokens.
+- Backups may contain tokens. Pruning deletes old ones (see [Backups and restore](/backups-and-restore#pruning-old-backups)) but never follows a link, and never touches anything that is not a backup folder directly under the profile's backups folder.
 - `--dry-run` writes nothing of its own, but gentle-ai's probes may write logs, caches and Go telemetry files in the real home.
 - On Windows an open temporary home can stay busy for a few seconds; removal retries, then warns and leaves it for the next sync.
 - File symlinks on Windows without privilege have not been exercised (tests skip).
