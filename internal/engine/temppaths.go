@@ -32,7 +32,10 @@ func (s *syncer) fixTempPaths(m *backup.Manifest, pa paths, ex *extraHome, newTo
 	}
 	// The agent's config folder under the temporary HOME stands for the profile
 	// root, whether it is a link there or an environment variable points past it.
-	links := []leak.Link{{Rel: pa.p.Driver.ConfigRootRel(), To: pa.root}}
+	// Both real paths are written into files, so they are cleaned: a root spelled
+	// with "/" on Windows would otherwise leave mixed separators.
+	links := []leak.Link{{Rel: pa.p.Driver.ConfigRootRel(), To: filepath.Clean(pa.root)}}
+	home := filepath.Clean(s.env.Home)
 	files, err := backup.Changed(m)
 	if err != nil {
 		return nil, nil, err
@@ -69,7 +72,7 @@ func (s *syncer) fixTempPaths(m *backup.Manifest, pa paths, ex *extraHome, newTo
 			note(p, "%s could not be read, so it was not checked for temporary paths: %s", p, failureReason(err))
 			continue
 		}
-		out, changed := leak.Rewrite(data, temps, links, s.env.Home)
+		out, changed := leak.Rewrite(data, temps, links, home)
 		if !changed {
 			continue
 		}

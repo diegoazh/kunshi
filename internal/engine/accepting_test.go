@@ -326,3 +326,26 @@ func TestNoBlockPreferenceMeansNoBlockNotice(t *testing.T) {
 		t.Errorf("notices=%v", r.Notices)
 	}
 }
+
+// A root or HOME spelled uncleanly (on Windows: with "/") must not be written
+// as spelled into files.
+func TestSyncWritesCleanedPathsForAnUncleanRootAndHome(t *testing.T) {
+	x := newT(t)
+	root, home := filepath.Clean(x.workRoot), filepath.Clean(x.home)
+	sep := string(filepath.Separator)
+	x.cfg.Profiles[1].Root = x.home + sep + "." + sep + filepath.Base(root) + sep
+	x.env.Home = x.home + sep + "." + sep
+	x.set("FAKE_TEMPPATHS", "CLAUDE.md,"+verificationModule)
+	x.run("work")
+	for _, rel := range []string{"CLAUDE.md", verificationModule} {
+		got := rd(t, filepath.Join(root, rel))
+		for _, want := range []string{"link=" + root + "/x.md\n", "home=" + home + "/other\n", "json=" + filepath.Join(home, ".claude.json") + "\n"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: lacks %q:\n%s", rel, want, got)
+			}
+		}
+	}
+	if second := x.run("work"); second.BackupID != "" || !strings.Contains(joined(second), "no changes") {
+		t.Errorf("a second sync must report no changes:\n%s", joined(second))
+	}
+}
