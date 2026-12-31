@@ -437,7 +437,7 @@ func TestRecoveryRefusesWhatItCannotDo(t *testing.T) {
 		{"neither name configured", "config", "neither", func(x *rfx) {
 			wr(x.t, x.cfg, strings.Replace(rd(x.t, x.cfg), "name: work", "name: gone", 1))
 		}},
-		{"unreadable config", "config", "no such file", func(x *rfx) { removeAll(x.t, x.cfg) }},
+		{"unreadable config", "config", "config.yaml", func(x *rfx) { removeAll(x.t, x.cfg) }},
 		{"state under both names", "config", "already exists under work", func(x *rfx) { wr(x.t, x.path("backups", "work", "s"), "") }},
 		{"a listed manifest changed", "config", "corrupt", func(x *rfx) {
 			wr(x.t, x.path("backups", "job", x.healthy, "manifest.json"), "{")
@@ -454,6 +454,9 @@ func TestRecoveryRefusesWhatItCannotDo(t *testing.T) {
 			line, err := x.recover()
 			if line != "" || err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "rename of work to job") {
 				t.Errorf("line=%q err=%v, want %q", line, err, c.want)
+			}
+			if c.name == "unreadable config" && !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("err=%v, want a missing file", err)
 			}
 			if !x.pending() {
 				t.Error("the record is gone")
@@ -910,7 +913,13 @@ func TestRenameRefusesAConfigPathTheRecordCannotHold(t *testing.T) {
 		x.cfg, p = p, x.cfg
 		setHook(t, func(string) error { t.Errorf("%q: a step ran", dir); return errors.New("stop") })
 		_, err := x.rename("work", "job")
-		if err == nil || !strings.Contains(err.Error(), "config path") {
+		refused := err != nil && strings.Contains(err.Error(), "config path")
+		// Windows turns the invalid byte into U+FFFD before any check can see
+		// it, so there the refusal is that no config has that name.
+		if runtime.GOOS == "windows" && strings.Contains(dir, "\xff") {
+			refused = errors.Is(err, fs.ErrNotExist)
+		}
+		if !refused {
 			t.Errorf("%q: err=%v", dir, err)
 		}
 		if x.pending() {

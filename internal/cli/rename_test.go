@@ -98,7 +98,7 @@ func TestProfileRenameErrors(t *testing.T) {
 // pend leaves the record of an interrupted rename of personal to main.
 func (x *fx) pend(pieces ...string) {
 	x.t.Helper()
-	data, err := json.Marshal(map[string]any{"version": 1, "old": "personal", "new": "main", "config": x.cfg, "pieces": append([]string{}, pieces...), "backups": []string{}})
+	data, err := json.Marshal(map[string]any{"version": 1, "old": "personal", "new": "main", "config": filepath.Clean(x.cfg), "pieces": append([]string{}, pieces...), "backups": []string{}})
 	if err != nil {
 		x.t.Fatal(err)
 	}
