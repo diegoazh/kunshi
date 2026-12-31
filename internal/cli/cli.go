@@ -23,9 +23,9 @@ import (
 
 // Exit codes.
 const (
-	ExitOK          = 0
-	ExitError       = 1
-	ExitNeedsReview = 2
+	ExitOK        = 0
+	ExitError     = 1
+	ExitAttention = 2
 )
 
 const usageBody = `usage:
@@ -59,9 +59,12 @@ commands:
                        next command that changes something
   sync     run stock 'gentle-ai sync --agent <agent>' for each profile (default
            profiles first), then its post-rules. Backs up first; a failing profile is
-           restored from its backup and the others continue. --dry-run passes
-           gentle-ai's --dry-run, writes nothing and reports what post-rules would do.
-  status   per profile: last sync, post-rule drift in the current files, backups.
+           restored from its backup and the others continue. Prints one line per
+           profile and the things you may want to review; --verbose shows every step.
+           --dry-run passes gentle-ai's --dry-run, writes nothing and reports what
+           post-rules would do.
+  status   per profile: last sync, post-rule drift in the current files, backups,
+           and the optional notices of the last sync.
   restore  put back the files of a backup taken by this tool (hashes verified first).
   backup   prune: delete old backups. A sync already does it for each profile that has
            backups.auto_prune on (the default), keeping the newest backups.keep (default 10);
@@ -71,15 +74,15 @@ commands:
            and --keep N overrides the config for that run. A folder of backups whose profile
            is not in the config is deleted only when named with --profile NAME.
   version  print 'kunshi <version>'; needs no config.
-  accept   after reading a needs_review report, record it in the config (undecided
-           instruction-file blocks become drop_blocks, plus whatever the agent's own
-           rules record) and reapply the profile's post-rules.
+  accept   record what the last sync asked you to review, so it stops being named
+           (blocks the config does not mention become keep_blocks, new text becomes
+           accepted_text, plus whatever the agent's own rules record), and reapply
+           the profile's post-rules.
 
 exit codes:
   0  ok
   1  error (a profile failed, bad usage, bad config)
-  2  needs_review (sync/accept: nothing failed, but something is undecided until you accept;
-     status: drift found, or the last sync failed or never finished)
+  2  status only: drift found, or the last sync failed or never finished
 
 config: --config PATH, default ~/.config/kunshi/config.yaml
 state:  $KUNSHI_STATE_DIR, else $XDG_STATE_HOME/kunshi,
@@ -206,6 +209,7 @@ func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 type cmdFlags struct {
 	profiles multi
 	dryRun   bool
+	verbose  bool
 	config   string
 	backup   string
 }
@@ -253,6 +257,7 @@ func Run(ctx context.Context, args []string, rt Runtime, stdout, stderr io.Write
 	fs.Var(&f.profiles, "profile", "profile `NAME` (repeatable for sync and status)")
 	configFlag(fs, rt, &f.config)
 	if cmd == "sync" {
+		fs.BoolVar(&f.verbose, "verbose", false, "show every step of each profile")
 		fs.BoolVar(&f.dryRun, "dry-run", false, "pass --dry-run to gentle-ai and write nothing")
 	}
 	if cmd == "restore" {
@@ -327,36 +332,78 @@ func runSync(ctx context.Context, rt Runtime, cfg *config.Config, f cmdFlags, st
 		fmt.Fprintf(stderr, "sync: %v\n", err)
 		return ExitError
 	}
-	mode := ""
-	if f.dryRun {
-		mode = " (dry-run)"
-	}
-	fmt.Fprintf(stdout, "kunshi sync%s with %s\n", mode, rep.GentleAIVersion)
-	for _, n := range rep.Notes {
-		fmt.Fprintf(stdout, "%s\n", n)
-	}
-	var summary []string
-	for _, r := range rep.Results {
-		printResult(stdout, r)
-		summary = append(summary, fmt.Sprintf("%s %s", r.Name, r.Status))
-	}
-	fmt.Fprintf(stdout, "\nsummary: %s\n", strings.Join(summary, ", "))
+	// A dry run exists to show what would be done, so it shows every step.
+	printReport(stdout, rep, f.dryRun, f.verbose || f.dryRun)
 	return syncExitCode(rep.Results)
 }
 
-// syncExitCode: a failure wins over needs_review, and a skipped profile means
-// the run was interrupted, which is never a success.
-func syncExitCode(results []engine.ProfileResult) int {
-	code := ExitOK
-	for _, r := range results {
-		switch {
-		case r.Status == engine.StatusFailed, r.Status == engine.StatusSkipped:
-			code = ExitError
-		case len(r.NeedsReview) > 0 && code == ExitOK:
-			code = ExitNeedsReview
+// printReport writes the outcome of a sync: by default one line per profile,
+// what failed and what was done about it, and the optional things to review.
+func printReport(w io.Writer, rep *engine.SyncReport, dryRun, verbose bool) {
+	mode := ""
+	if dryRun {
+		mode = " (dry-run)"
+	}
+	fmt.Fprintf(w, "kunshi sync%s with %s\n", mode, rep.GentleAIVersion)
+	for _, n := range rep.Notes {
+		if verbose || strings.HasPrefix(n, "warning: ") {
+			fmt.Fprintf(w, "%s\n", n)
 		}
 	}
-	return code
+	var summary []string
+	for _, r := range rep.Results {
+		if verbose {
+			printResult(w, r)
+		} else {
+			printShort(w, r)
+		}
+		summary = append(summary, fmt.Sprintf("%s %s", r.Name, r.Status))
+	}
+	if verbose {
+		fmt.Fprintf(w, "\nsummary: %s\n", strings.Join(summary, ", "))
+	}
+	printNotices(w, rep.Results, verbose)
+}
+
+// syncExitCode: a skipped profile means the run was interrupted, which is never
+// a success. Notices never change the exit code.
+func syncExitCode(results []engine.ProfileResult) int {
+	for _, r := range results {
+		if r.Status == engine.StatusFailed || r.Status == engine.StatusSkipped {
+			return ExitError
+		}
+	}
+	return ExitOK
+}
+
+// printFailure writes what failed.
+func printFailure(w io.Writer, err error) {
+	fmt.Fprintf(w, "  FAILED: %s\n", strings.ReplaceAll(err.Error(), "\n", "\n    "))
+}
+
+func printShort(w io.Writer, r engine.ProfileResult) {
+	line := fmt.Sprintf("%s: %s", r.Name, r.Status)
+	if r.Status == engine.StatusOK && r.BackupID == "" {
+		line += " (no changes)"
+	}
+	fmt.Fprintln(w, line)
+	if r.Status == engine.StatusSkipped {
+		for _, l := range r.Lines {
+			fmt.Fprintf(w, "  %s\n", l)
+		}
+	}
+	if r.Err == nil {
+		return
+	}
+	printFailure(w, r.Err)
+	for _, l := range r.Recovery {
+		fmt.Fprintf(w, "  %s\n", l)
+	}
+	if r.BackupID == "" {
+		fmt.Fprintln(w, "  no backup was taken: nothing in the profile was changed")
+	} else {
+		fmt.Fprintf(w, "  backup: %s\n", r.BackupID)
+	}
 }
 
 func printResult(w io.Writer, r engine.ProfileResult) {
@@ -365,14 +412,7 @@ func printResult(w io.Writer, r engine.ProfileResult) {
 		fmt.Fprintf(w, "  %s\n", l)
 	}
 	if r.Err != nil {
-		fmt.Fprintf(w, "  FAILED: %s\n", strings.ReplaceAll(r.Err.Error(), "\n", "\n    "))
-	}
-	if len(r.NeedsReview) > 0 {
-		fmt.Fprintln(w, "  NEEDS REVIEW:")
-		for _, n := range r.NeedsReview {
-			fmt.Fprintf(w, "    - %s\n", n)
-		}
-		fmt.Fprintf(w, "  after reviewing, run: kunshi accept --profile %s\n", r.Name)
+		printFailure(w, r.Err)
 	}
 	fmt.Fprintf(w, "  status: %s\n", r.Status)
 }
@@ -386,7 +426,7 @@ func runStatus(rt Runtime, cfg *config.Config, f cmdFlags, stdout, stderr io.Wri
 	code := ExitOK
 	for _, s := range sts {
 		if len(s.Drift) > 0 {
-			code = ExitNeedsReview
+			code = ExitAttention
 		}
 		fmt.Fprintf(stdout, "== %s (%s) ==\n", s.Name, s.Root)
 		if s.LastSync == nil {
@@ -405,6 +445,15 @@ func runStatus(rt Runtime, cfg *config.Config, f cmdFlags, stdout, stderr io.Wri
 		}
 		for _, d := range s.Drift {
 			fmt.Fprintf(stdout, "  drift: %s\n", d)
+		}
+		if s.LastSync != nil {
+			lines, omitted := groupNotices(s.LastSync.Notices)
+			for _, l := range lines {
+				fmt.Fprintf(stdout, "  to review (optional): %s\n", l)
+			}
+			if omitted {
+				fmt.Fprintln(stdout, "  (sync --verbose lists every item)")
+			}
 		}
 		fmt.Fprintf(stdout, "  backups: %s\n", orNone(s.Backups))
 		for _, id := range s.Unfinished {
@@ -459,12 +508,7 @@ func runAccept(rt Runtime, f cmdFlags, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "accept: %v\n", err)
 		return ExitError
 	}
-	if len(res.NeedsReview) > 0 {
-		for _, n := range res.NeedsReview {
-			fmt.Fprintf(stdout, "  NEEDS REVIEW: %s\n", n)
-		}
-		return ExitNeedsReview
-	}
 	fmt.Fprintf(stdout, "  status: %s\n", res.Status)
+	printNotices(stdout, []engine.ProfileResult{res}, false)
 	return ExitOK
 }

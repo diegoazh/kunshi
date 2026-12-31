@@ -53,22 +53,22 @@ func TestTheBackupIsMarkedBeforeGentleAIRunsAndUnmarkedWhenTheSyncEndsOK(t *test
 	}
 }
 
-func TestMarkerIsRemovedWhenTheSyncNeedsReview(t *testing.T) {
+func TestMarkerIsRemovedWhenTheSyncEndsWithNotices(t *testing.T) {
 	x := newT(t)
 	wr(t, x.fix+"/claude.md", rd(t, x.fix+"/claude.md")+"\n<!-- gentle-ai:newthing -->\nnew\n<!-- /gentle-ai:newthing -->\n")
 	rep, _ := x.sync(SyncOptions{Profiles: []string{"personal"}})
 	r := x.result(rep, "personal")
-	if r.Status != StatusNeedsReview || r.BackupID != fixtureID {
+	if r.Status != StatusOK || r.BackupID != fixtureID || len(r.Notices) == 0 {
 		t.Fatalf("%v %q", r.Status, r.BackupID)
 	}
 	if x.marked("personal", fixtureID) {
-		t.Error("needs_review is an end of the sync: no marker")
+		t.Error("an OK sync must remove the marker")
 	}
 }
 
 func TestMarkerIsRemovedWhenTheSyncFailedAndTheRollbackCompleted(t *testing.T) {
 	x := newT(t)
-	x.set("FAKE_LEAK", "1")
+	x.set("FAKE_PARTIAL", "1")
 	rep, _ := x.sync(SyncOptions{Profiles: []string{"work"}})
 	r := x.result(rep, "work")
 	if r.Status != StatusFailed || !strings.Contains(joined(r), "restored profile from backup") {

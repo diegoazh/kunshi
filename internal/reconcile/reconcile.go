@@ -5,12 +5,12 @@
 // shared one (SharedAllowlist: tooling and global gentle-ai output, per OS)
 // plus the entries of the agent's driver. The result is skip (a link to the
 // profile root), merge (handled by the agent's own merge step), discard
-// (global or tooling output) or unknown, which stops the run.
+// (global or tooling output) or unknown, which is dropped with the temporary
+// HOME and named to the caller.
 // Errors name paths, never file contents: agent state files hold secrets.
 package reconcile
 
 import (
-	"fmt"
 	"io/fs"
 	"path/filepath"
 	"sort"
@@ -54,20 +54,22 @@ func Classify(allow []AllowEntry, rel string) (Action, string) {
 // Result reports what Reconcile did.
 type Result struct {
 	Discarded []string
+	// Unknown are the paths no allowlist entry covers. They are dropped like
+	// the discarded ones; the caller names them.
+	Unknown []string
 	// Merged is the agent's description of its merge step; empty when the
 	// agent keeps nothing outside its root.
 	Merged string
 }
 
-// MergeFunc is the agent's merge step. It runs only when every path in the
-// temporary HOME is known and returns a short description of what it merged.
+// MergeFunc is the agent's merge step. It returns a short description of what
+// it merged.
 type MergeFunc func() (string, error)
 
-// Reconcile classifies everything under tempHome and, when all of it is known,
-// runs merge (which may be nil). Nothing is merged unless every path is known.
+// Reconcile classifies everything under tempHome and runs merge (which may be
+// nil).
 func Reconcile(tempHome string, allow []AllowEntry, merge MergeFunc) (Result, error) {
 	var res Result
-	var unknown []string
 	err := filepath.WalkDir(tempHome, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -88,17 +90,14 @@ func Reconcile(tempHome string, allow []AllowEntry, merge MergeFunc) (Result, er
 		case Discard:
 			res.Discarded = append(res.Discarded, rel)
 		case Unknown:
-			unknown = append(unknown, rel)
+			res.Unknown = append(res.Unknown, rel)
 		}
 		return nil
 	})
 	if err != nil {
 		return res, err
 	}
-	if len(unknown) > 0 {
-		sort.Strings(unknown)
-		return res, fmt.Errorf("stock gentle-ai wrote paths this tool does not know how to handle (add them to the reconcile allowlist deliberately): %s", strings.Join(unknown, ", "))
-	}
+	sort.Strings(res.Unknown)
 	sort.Strings(res.Discarded)
 	if merge != nil {
 		var err error

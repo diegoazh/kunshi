@@ -58,8 +58,7 @@ func TestSyncWithLinkedManagedPathsNeverAbortsKeepsLinksAndListsThem(t *testing.
 	m, _ := backup.Load(x.state, "work", r.BackupID)
 	copyDir := filepath.Join(x.state, "backups", "work", r.BackupID, "linked")
 	for _, w := range []string{
-		filepath.FromSlash("symlink " + x.workRoot + "/skills -> " + shared + "/skills"),
-		filepath.FromSlash("symlink " + x.workRoot + "/CLAUDE.md -> " + shared + "/CLAUDE.md"),
+		"3 symlinked path(s)",
 		copyDir, "never restored automatically", "CHANGED",
 		"CLAUDE.md is a symlink",
 		"output_style: skipped",
@@ -190,8 +189,8 @@ func TestPostRulesWriteThroughNothingWhenOnlyTheInstructionFileIsLinked(t *testi
 	if !isLink(x.workRoot + "/CLAUDE.md") {
 		t.Error("link replaced")
 	}
-	if len(r.NeedsReview) != 0 {
-		t.Errorf("a skipped linked file must not invent review items: %v", r.NeedsReview)
+	if !noticed(r, "linked", "post-rules not applied") {
+		t.Errorf("a skipped linked file is a notice: %v", r.Notices)
 	}
 	if !strings.Contains(joined(r), filepath.FromSlash("CLAUDE.md is a symlink to "+shared+"/CLAUDE.md: post-rules not applied")) {
 		t.Errorf("skip must be reported:\n%s", joined(r))

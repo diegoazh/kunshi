@@ -38,7 +38,7 @@ People who use gentle-ai and keep more than one installation of the same agent, 
 - Isolates every non-default profile under a temporary `HOME`, and checks before each run that gentle-ai will resolve that profile's root.
 - Applies per-profile post-sync rules: instruction-file block filter, root-path rewrite and, for Claude Code, output style, local review rules and an MCP duplicate guard.
 - Backs up first, rolls a failed profile back automatically, and offers `restore`.
-- Reports anything new it was not told about and exits 2 until you run `accept`.
+- Keeps what the rules do not mention and lists it at the end as optional things to review; `accept` records your decision.
 
 ## What it does not do
 
@@ -131,15 +131,15 @@ Unknown keys are an error. Ready-to-copy files are in [`examples/`](examples/): 
 | `profile list [--config PATH]` | Show the configured profiles. |
 | `profile remove NAME [--config PATH]` | Take a profile out of the config. Its folder, the state directory and backups are not touched. |
 | `profile rename OLD NEW [--config PATH]` | Rename a profile and carry its history: backups, last sync and the other records kept under its name. |
-| `sync [--profile NAME ...] [--dry-run] [--config PATH]` | Run gentle-ai for each profile, then its post-rules. `--dry-run` previews. |
+| `sync [--profile NAME ...] [--dry-run] [--verbose] [--config PATH]` | Run gentle-ai for each profile, then its post-rules. One line per profile; `--verbose` shows every step, `--dry-run` previews. |
 | `status [--profile NAME ...] [--config PATH]` | Last sync, post-rule drift and available backups. Never writes. |
 | `restore --profile NAME --backup ID [--config PATH]` | Put back the files of a backup, hashes verified first. |
 | `backup prune [--profile NAME ...] [--keep N] [--dry-run] [--yes] [--config PATH]` | Delete old backups: prints what it keeps and deletes, then asks once. `--keep N` overrides the config for this run. |
-| `accept --profile NAME [--config PATH]` | Record what you reviewed after a run that ended with exit code 2. |
+| `accept --profile NAME [--config PATH]` | Record what you reviewed, so those notices stop. Optional. |
 | `version` | Print `kunshi <version>`. Needs no config. |
 | `help` | Usage. Add `-h` to a command to list its options. |
 
-Exit codes: `0` ok, `1` error (a failed profile is restored from its backup), `2` needs review (or drift, for `status`). Details: [Commands](https://diegoazh.github.io/kunshi/commands).
+Exit codes: `0` ok (notices included), `1` error (a failed profile is restored from its backup), `2` `status` found drift or a last sync that needs attention. Details: [Commands](https://diegoazh.github.io/kunshi/commands).
 
 ## Backups and restore
 
@@ -156,7 +156,7 @@ profiles:
       keep: 10           # integer >= 1
 ```
 
-Nothing is pruned after a failed sync or one that ends `needs_review`. `kunshi backup prune` does it by hand for every profile or the ones named with `--profile`, and shows what it would delete first.
+Nothing is pruned after a failed sync. `kunshi backup prune` does it by hand for every profile or the ones named with `--profile`, and shows what it would delete first.
 
 ```sh
 kunshi status --profile NAME

@@ -27,6 +27,14 @@
 //	FAKE_NEWTOP          name of a new top-level file to create in the root
 //	FAKE_HANG            file that is created once the fake has written into the root; it then sleeps for FAKE_HANG_FOR (a Go duration, default 1m) so a test can interrupt it
 //	FAKE_SIBLING         name of a new entry to create next to the root
+//	FAKE_NEWTOP2         like FAKE_NEWTOP, for a second entry
+//	FAKE_EARLY           root-relative file written before anything else, so a failing run leaves it
+//	FAKE_TEMPPATHS       comma list of root-relative files that receive paths under the temporary HOME, or under HOME, as link=, home= and json= lines
+//	FAKE_MODULE          root-relpath=srcfile; copies srcfile below the root
+//	FAKE_UNREADABLE      root-relative file created with no permissions
+//	FAKE_SWAP            old=new: replaces the root folder old with a link to the folder new
+//	FAKE_LIST            comma list of root-relative paths reported as changed, in gentle-ai's format
+//	FAKE_LIST_HEADER     replaces the header line of that report
 package fakega
 
 import (
@@ -174,6 +182,13 @@ func run(args []string) int {
 		fmt.Fprintln(os.Stderr, msg)
 		return 1
 	}
+	if rel := os.Getenv("FAKE_EARLY"); rel != "" {
+		write(filepath.Join(root, filepath.FromSlash(rel)), []byte("early\n"))
+	}
+	if from, to, ok := strings.Cut(os.Getenv("FAKE_SWAP"), "="); ok {
+		_ = os.RemoveAll(filepath.Join(root, from))
+		_ = os.Symlink(filepath.Join(root, to), filepath.Join(root, from))
+	}
 	_ = os.MkdirAll(filepath.Join(root, "skills", "gentle-skill"), 0o755)
 	if os.Getenv("FAKE_PARTIAL") != "" {
 		write(instr, []byte("partial\n"))
@@ -218,8 +233,47 @@ func run(args []string) int {
 	if n := os.Getenv("FAKE_NEWTOP"); n != "" {
 		write(filepath.Join(root, n), []byte("x\n"))
 	}
+	if n := os.Getenv("FAKE_NEWTOP2"); n != "" {
+		write(filepath.Join(root, n), []byte("x\n"))
+	}
+	if spec := os.Getenv("FAKE_MODULE"); spec != "" {
+		rel, src, _ := strings.Cut(spec, "=")
+		copyFile(src, filepath.Join(root, filepath.FromSlash(rel)))
+	}
+	// As gentle-ai does, the paths are those below HOME: the link to the profile
+	// root for the agent's folder, plain HOME for the rest.
+	for _, rel := range strings.Split(os.Getenv("FAKE_TEMPPATHS"), ",") {
+		if rel == "" {
+			continue
+		}
+		linked := filepath.Join(home, filepath.FromSlash(drv.ConfigRootRel()))
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		lines := "link=" + linked + "/x.md\nhome=" + home + "/other\njson=" + linked + ".json\n"
+		// Appended after the text the file had, so the instruction file keeps what
+		// FAKE_INSTR put there and a second run writes the same bytes.
+		old, _ := os.ReadFile(p)
+		base, _, _ := strings.Cut(string(old), "link=")
+		write(p, []byte(base+lines))
+	}
+	if rel := os.Getenv("FAKE_UNREADABLE"); rel != "" {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		write(p, []byte("x\n"))
+		_ = os.Chmod(p, 0)
+	}
 	if n := os.Getenv("FAKE_SIBLING"); n != "" {
 		write(filepath.Join(filepath.Dir(root), n), []byte("x\n"))
+	}
+	if list := os.Getenv("FAKE_LIST"); list != "" {
+		// gentle-ai names what it changed by the paths below HOME.
+		rels := strings.Split(list, ",")
+		header := os.Getenv("FAKE_LIST_HEADER")
+		if header == "" {
+			header = fmt.Sprintf("Sync actions executed: %d files changed", len(rels))
+		}
+		fmt.Println(header)
+		for _, rel := range rels {
+			fmt.Printf("  - %s\n", filepath.Join(home, filepath.FromSlash(drv.ConfigRootRel()), filepath.FromSlash(rel)))
+		}
 	}
 	return 0
 }

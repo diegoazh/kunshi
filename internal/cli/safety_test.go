@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/diegoazh/kunshi/internal/agents"
 	"github.com/diegoazh/kunshi/internal/engine"
 )
 
@@ -37,7 +38,7 @@ func TestExternalTextIsNeutralisedInSyncAndStatusOutput(t *testing.T) {
 	}
 	noRawControls(t, "sync stdout", out)
 	noRawControls(t, "sync stderr", errw)
-	if !strings.Contains(out, "\n== personal ==\n") || !strings.Contains(out, "\n  FAILED:") {
+	if !strings.Contains(out, "\npersonal: failed\n") || !strings.Contains(out, "\n  FAILED:") {
 		t.Errorf("our own line breaks must survive:\n%q", out)
 	}
 	code, out, errw = x.run("status", "--config", x.cfg)
@@ -56,8 +57,8 @@ func TestLinkTargetsAndPathsAreNeutralisedInSyncAndRestoreOutput(t *testing.T) {
 	if err := os.Symlink(shared, x.home+"/.claude/skills"); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	code, out, errw := x.run("sync", "--config", x.cfg)
-	if code != 0 || !strings.Contains(out, `dot\x1b]0;pwned\x07files`) {
+	code, out, errw := x.run("sync", "--verbose", "--config", x.cfg)
+	if code != 0 || !strings.Contains(out, "1 symlinked path(s)") {
 		t.Fatalf("sync: %d\n%q\n%q", code, out, errw)
 	}
 	noRawControls(t, "sync stdout", out)
@@ -89,7 +90,7 @@ func TestErrorTextOnStderrIsNeutralised(t *testing.T) {
 
 func TestOrdinaryPathsPrintUnchanged(t *testing.T) {
 	x := newFx(t)
-	code, out, _ := x.run("sync", "--config", x.cfg)
+	code, out, _ := x.run("sync", "--verbose", "--config", x.cfg)
 	if code != 0 || !strings.Contains(out, "backup 20261203T190000Z") {
 		t.Fatalf("%d\n%s", code, out)
 	}
@@ -136,7 +137,7 @@ func TestSkippedProfilesAfterAnInterruptionAreReportedAndExitNonZero(t *testing.
 	if code != ExitError {
 		t.Fatalf("code=%d\n%s\n%s", code, out.String(), errw.String())
 	}
-	for _, w := range []string{"== other ==", "skipped because the run was interrupted", "status: skipped", "summary: personal failed, other skipped"} {
+	for _, w := range []string{"personal: failed\n", "other: skipped\n", "skipped because the run was interrupted"} {
 		if !strings.Contains(out.String(), w) {
 			t.Errorf("output lacks %q:\n%s", w, out.String())
 		}
@@ -148,18 +149,18 @@ func TestSkippedProfilesAfterAnInterruptionAreReportedAndExitNonZero(t *testing.
 
 func TestSyncExitCodeTreatsSkippedAsAnError(t *testing.T) {
 	ok := engine.ProfileResult{Status: engine.StatusOK}
-	review := engine.ProfileResult{Status: engine.StatusNeedsReview, NeedsReview: []string{"x"}}
+	noted := engine.ProfileResult{Status: engine.StatusOK, Notices: []agents.Notice{{Text: "x"}}}
 	skipped := engine.ProfileResult{Status: engine.StatusSkipped}
 	failed := engine.ProfileResult{Status: engine.StatusFailed}
 	for name, tc := range map[string]struct {
 		in   []engine.ProfileResult
 		want int
 	}{
-		"all ok":                     {[]engine.ProfileResult{ok, ok}, ExitOK},
-		"needs review":               {[]engine.ProfileResult{ok, review}, ExitNeedsReview},
-		"skipped alone":              {[]engine.ProfileResult{ok, skipped}, ExitError},
-		"skipped after needs_review": {[]engine.ProfileResult{review, skipped}, ExitError},
-		"needs_review after failure": {[]engine.ProfileResult{failed, review}, ExitError},
+		"all ok":                {[]engine.ProfileResult{ok, ok}, ExitOK},
+		"notices":               {[]engine.ProfileResult{ok, noted}, ExitOK},
+		"skipped alone":         {[]engine.ProfileResult{ok, skipped}, ExitError},
+		"skipped after notices": {[]engine.ProfileResult{noted, skipped}, ExitError},
+		"notices after failure": {[]engine.ProfileResult{failed, noted}, ExitError},
 	} {
 		if got := syncExitCode(tc.in); got != tc.want {
 			t.Errorf("%s: %d, want %d", name, got, tc.want)

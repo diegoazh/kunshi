@@ -24,7 +24,7 @@ const (
 )
 
 // managedDirs are the root directories a run may touch.
-var managedDirs = []string{"output-styles", "skills", "agents", "commands"}
+var managedDirs = []string{"output-styles", "skills", "agents", "commands", "gentle-ai", "themes"}
 
 type driver struct{}
 
@@ -83,6 +83,11 @@ func (driver) Allowlist(string) []reconcile.AllowEntry {
 		{Pattern: home, Action: reconcile.Skip, Reason: "link to the profile root; its contents are the sync target, not a stray write"},
 		{Pattern: stateFile, Action: reconcile.Merge, Reason: "gentle-ai writes MCP servers to ~/.claude.json; only mcpServers is merged into <root>/.claude.json"},
 	}
+}
+
+// RuntimeEntries are the folders and files Claude Code keeps its own state in.
+func (driver) RuntimeEntries() []string {
+	return []string{"projects", "sessions", "plugins", "todos", "tasks", "plans", "statsig", "telemetry", "shell-snapshots", "file-history", "session-env", "paste-cache", "cache", "debug", "logs", "history.jsonl", "stats-cache.json", "backups", "downloads", "ide", "chrome", "local", "teams", "jobs", "daemon", "settings.local.json", ".claude.json", ".credentials.json"}
 }
 
 // Discovery lists ~/.claude, its "-*" siblings and CLAUDE_CONFIG_DIR. A

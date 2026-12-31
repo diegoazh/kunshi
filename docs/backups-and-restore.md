@@ -18,13 +18,14 @@ They go to `<state dir>/backups/<profile>/<UTC timestamp>/` with a `manifest.jso
 For example `.claude.json` holds OAuth and session state. Keep the state directory private to your user. Contents of `.claude.json` are stored in backups but never printed.
 :::
 
-- A sync that changes nothing deletes its own backup. Any change, `needs_review` or failure keeps it.
+- A sync that changes nothing deletes its own backup. Any change or failure keeps it.
+- The targets include `<root>/gentle-ai/` and `<root>/themes/` for Claude Code, and the [new top-level entries](/configuration#new-top-level-entries) earlier runs remembered. In those entries a rollback or restore only puts files back and never deletes: newer files stay and are named.
 - Old backups are pruned, see [Pruning old backups](#pruning-old-backups). The backup of the last sync is never pruned, and neither is the backup of a sync that [did not finish](#backups-of-a-run-that-did-not-finish).
 - If a sync fails after the backup, that profile is restored automatically and the others continue. Rollback restores whole files, so a write that a running agent made to the same file in between is lost. Avoid syncing during active sessions.
 
 ## Pruning old backups
 
-**Auto-pruning is on by default and keeps the newest 10 backups of each profile.** After a sync of a profile ends `ok`, kunshi deletes that profile's older backups beyond the newest `keep`. The backup the sync just took counts as the newest. Nothing is pruned after a failed sync (every backup is kept), after a rollback or when the sync ends `needs_review`, because something is still undecided then.
+**Auto-pruning is on by default and keeps the newest 10 backups of each profile.** After a sync of a profile ends `ok`, kunshi deletes that profile's older backups beyond the newest `keep`. The backup the sync just took counts as the newest. Nothing is pruned after a failed sync (every backup is kept).
 
 Each profile has its own settings in the config, and kunshi writes them for you (see [Configuration](/configuration#backups-settings)):
 
@@ -45,7 +46,7 @@ The report of a sync says `removed 3 old backups (keeps 10)` and says nothing wh
 
 ### Backups of a run that did not finish
 
-A sync, and `accept`, mark the backup they take as soon as it exists, before gentle-ai runs or any file changes: it writes a small file named `unfinished` inside the backup folder. The run removes the marker when it reaches its end: it ended `ok`, it ended `needs_review`, or it failed and the rollback completed. If the run is killed (a crash, a power cut, Ctrl+C at the wrong moment), or if the rollback itself fails or is interrupted, the marker stays. That backup is then the only copy of the profile as it was before the half-written run.
+A sync, and `accept`, mark the backup they take as soon as it exists, before gentle-ai runs or any file changes: it writes a small file named `unfinished` inside the backup folder. The run removes the marker when it reaches its end: it ended `ok`, or it failed and the rollback completed. If the run is killed (a crash, a power cut, Ctrl+C at the wrong moment), or if the rollback itself fails or is interrupted, the marker stays. That backup is then the only copy of the profile as it was before the half-written run.
 
 **Automatic pruning never deletes a marked backup.** It does not count against `keep` either: the newest `keep` unmarked backups are kept as usual, and the marked ones stay on top of them. The report of a sync names each one it keeps. A marked backup is still an ordinary backup: `restore` accepts it, and the marker is ignored. `restore` does not remove the marker.
 

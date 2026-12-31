@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/diegoazh/kunshi/internal/agents"
 	"github.com/diegoazh/kunshi/internal/backup"
 	"github.com/diegoazh/kunshi/internal/fsutil"
 	"github.com/diegoazh/kunshi/internal/postrules"
@@ -25,7 +26,7 @@ func TestSyncDefaultProfileEndToEnd(t *testing.T) {
 		t.Errorf("version=%q", rep.GentleAIVersion)
 	}
 	r := x.result(rep, "personal")
-	if r.Status != StatusOK || r.Err != nil || len(r.NeedsReview) != 0 {
+	if r.Status != StatusOK || r.Err != nil || len(r.Notices) != 0 {
 		t.Fatalf("r=%+v\n%s", r, joined(r))
 	}
 	rec := x.records()
@@ -33,7 +34,7 @@ func TestSyncDefaultProfileEndToEnd(t *testing.T) {
 		t.Errorf("record=%v", rec)
 	}
 	md := rd(t, x.personalRoot+"/CLAUDE.md")
-	want, err := postrules.FilterInstructionFile(rd(t, x.fix+"/claude.md"), x.cfg.Profiles[0].PostRules.InstructionFile.KeepBlocks, "acme:core")
+	want, err := postrules.FilterInstructionFile(rd(t, x.fix+"/claude.md"), x.cfg.Profiles[0].PostRules.InstructionFile.KeepBlocks, x.cfg.Profiles[0].PostRules.InstructionFile.DropBlocks, "acme:core")
 	if err != nil || md != want.Output {
 		t.Errorf("CLAUDE.md not filtered as configured (err=%v)", err)
 	}
@@ -168,21 +169,22 @@ func assertFailedAndRestored(t *testing.T, x *tt, r ProfileResult, root, wantInE
 	}
 }
 
-func TestSyncUnknownOutsideRootPathFailsAndRestores(t *testing.T) {
+func TestSyncUnknownOutsideRootPathIsDroppedWithANotice(t *testing.T) {
 	x := newT(t)
 	x.set("FAKE_UNEXPECTED", ".surprise/new.cfg")
-	rep, err := x.sync(SyncOptions{Profiles: []string{"work"}})
-	if err != nil {
-		t.Fatal(err)
+	r := x.run("work")
+	if !noticed(r, agents.NoticeOutsideFile, ".surprise/new.cfg") || exists(x.workRoot+"/.surprise") {
+		t.Errorf("notices=%v", r.Notices)
 	}
-	assertFailedAndRestored(t, x, x.result(rep, "work"), x.workRoot, ".surprise/new.cfg")
 }
 
-func TestSyncLeakedTempHomeFailsAndRestores(t *testing.T) {
+func TestSyncLeakedTempHomeIsReplaced(t *testing.T) {
 	x := newT(t)
 	x.set("FAKE_LEAK", "1")
-	rep, _ := x.sync(SyncOptions{Profiles: []string{"work"}})
-	assertFailedAndRestored(t, x, x.result(rep, "work"), x.workRoot, "leaked")
+	r := x.run("work")
+	if got := rd(t, x.workRoot+"/skills/gentle-skill/leak.md"); got != filepath.Join(x.home, "x")+"\n" {
+		t.Errorf("leak.md=%q\n%s", got, joined(r))
+	}
 }
 
 func TestSyncFailureRestoresAndOtherProfilesContinue(t *testing.T) {
@@ -211,62 +213,50 @@ func TestSyncFailureOfOneProfileDoesNotStopTheNext(t *testing.T) {
 	if x.result(rep, "personal").Status != StatusOK {
 		t.Errorf("default profile: %s", joined(x.result(rep, "personal")))
 	}
-	if x.result(rep, "work").Status != StatusFailed {
-		t.Errorf("extra profile must fail on the unknown path")
+	if r := x.result(rep, "work"); r.Status != StatusOK || !noticed(r, agents.NoticeOutsideFile, ".surprise") {
+		t.Errorf("extra profile drops the unknown path with a notice: %s", joined(r))
 	}
 }
 
-func TestSyncNeedsReviewUnknownClaudeMDBlockRewritesWithKnownLists(t *testing.T) {
+func TestSyncUnknownClaudeMDBlockIsKeptAndTheOtherRulesRun(t *testing.T) {
 	x := newT(t)
 	wr(t, x.fix+"/claude.md", rd(t, x.fix+"/claude.md")+"\n<!-- gentle-ai:newthing -->\nnew\n<!-- /gentle-ai:newthing -->\n")
-	rep, _ := x.sync(SyncOptions{Profiles: []string{"personal"}})
-	r := x.result(rep, "personal")
-	if r.Status != StatusNeedsReview || r.Err != nil {
-		t.Fatalf("r=%+v\n%s", r.Status, joined(r))
+	r := x.run("personal")
+	if md := rd(t, x.personalRoot+"/CLAUDE.md"); strings.Contains(md, "gentle-ai:persona") || !strings.Contains(md, "gentle-ai:newthing") || !strings.Contains(md, "acme:core") {
+		t.Error("CLAUDE.md keeps the unknown block and drops the listed ones")
 	}
-	if md := rd(t, x.personalRoot+"/CLAUDE.md"); strings.Contains(md, "gentle-ai:persona") || strings.Contains(md, "gentle-ai:newthing") || !strings.Contains(md, "acme:core") {
-		t.Error("CLAUDE.md must be rewritten with the known lists, unknown block held out")
-	}
-	if strings.Join(r.NeedsReview, "\n") == "" || !strings.Contains(strings.Join(r.NeedsReview, "\n"), `"gentle-ai:newthing"`) {
-		t.Errorf("needs_review must name the block: %v", r.NeedsReview)
+	if !noticed(r, agents.NoticeBlock, "gentle-ai:newthing") {
+		t.Errorf("notices=%v", r.Notices)
 	}
 	if rd(t, x.nrTarget) != rd(t, "testdata/native-review.installed.md") || !strings.Contains(rd(t, x.personalRoot+"/settings.json"), "Concise") {
 		t.Error("the other rules must still run")
 	}
 }
 
-func TestSyncNeedsReviewNewUpstreamHeadingKeepsNativeReview(t *testing.T) {
+func TestSyncNewUpstreamHeadingStillRegeneratesNativeReview(t *testing.T) {
 	x := newT(t)
 	md := rd(t, x.fix+"/claude.md")
 	md = strings.Replace(md, "### Safety\n", "### Brand New Section\n\ntext\n\n### Safety\n", 1)
 	wr(t, x.fix+"/claude.md", md)
-	rep, _ := x.sync(SyncOptions{Profiles: []string{"personal"}})
-	r := x.result(rep, "personal")
-	if r.Status != StatusNeedsReview {
-		t.Fatalf("r=%+v\n%s", r.Status, joined(r))
+	r := x.run("personal")
+	if !noticed(r, agents.NoticeHeading, "Brand New Section") {
+		t.Errorf("notices=%v", r.Notices)
 	}
-	if !strings.Contains(strings.Join(r.NeedsReview, "\n"), `"Brand New Section"`) {
-		t.Errorf("needs_review=%v", r.NeedsReview)
-	}
-	if rd(t, x.nrTarget) != "old native review\n" {
-		t.Error("previous native-review.md must be kept")
-	}
-	if strings.Contains(rd(t, x.personalRoot+"/CLAUDE.md"), "gentle-ai:persona") {
-		t.Error("CLAUDE.md filter is independent and must still run")
+	if rd(t, x.nrTarget) != rd(t, "testdata/native-review.installed.md") {
+		t.Error("native-review.md must be regenerated")
 	}
 }
 
-func TestSyncNativeReviewTemplateMisfitFailsAndRestores(t *testing.T) {
+func TestSyncNativeReviewTemplateMisfitKeepsTheTarget(t *testing.T) {
 	x := newT(t)
 	md := strings.Replace(rd(t, x.fix+"/claude.md"), "### Lossless Blocking Prompts (MANDATORY)", "### Renamed Prompts", 1)
 	wr(t, x.fix+"/claude.md", md)
-	rep, _ := x.sync(SyncOptions{Profiles: []string{"personal"}})
-	r := x.result(rep, "personal")
-	if r.Status != StatusFailed || !strings.Contains(r.Err.Error(), "Lossless Blocking Prompts") {
-		t.Fatalf("r=%v err=%v", r.Status, r.Err)
+	r := x.run("personal")
+	if !noticed(r, agents.NoticeNativeReview, "Lossless Blocking Prompts") {
+		t.Errorf("notices=%v", r.Notices)
 	}
-	if rd(t, x.personalRoot+"/CLAUDE.md") != "old .claude\n" || rd(t, x.nrTarget) != "old native review\n" {
-		t.Error("must restore")
+	if rd(t, x.nrTarget) != "old native review\n" || strings.Contains(rd(t, x.personalRoot+"/CLAUDE.md"), "gentle-ai:persona") {
+		t.Error("the target stays and the filter still runs")
 	}
 }
 
@@ -368,7 +358,7 @@ func TestSyncReportsNewTopLevelPathsAndChangedGuardedSettings(t *testing.T) {
 	wr(t, x.fix+"/settings.json", `{"enabledPlugins":{"engram@engram":true},"hooks":{"x":2},"permissions":{"allow":["a"]}}`)
 	rep, _ := x.sync(SyncOptions{Profiles: []string{"personal"}})
 	out := joined(x.result(rep, "personal"))
-	for _, w := range []string{"verify: settings.json hooks changed by gentle-ai", "notice: new top-level path in profile root: hooks-new.json"} {
+	for _, w := range []string{"settings.json hooks was changed by gentle-ai", "new top-level path in profile root: hooks-new.json"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("report lacks %q:\n%s", w, out)
 		}

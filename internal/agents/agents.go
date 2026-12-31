@@ -41,8 +41,8 @@ type Outside interface {
 	// Seed prepares the temporary HOME before the run.
 	Seed(tempHome string) error
 	// Merge applies what the run left in the temporary HOME to the real files
-	// and describes it. It runs only when every stray path is known.
-	Merge(tempHome string) (string, error)
+	// and describes it, with the notices about what it did not apply.
+	Merge(tempHome string) (string, []Notice, error)
 }
 
 // Driver is everything the generic code needs to know about one agent.
@@ -76,6 +76,10 @@ type Driver interface {
 	// RootNoise lists top-level names in the root that the agent's own binary
 	// leaves behind and that are never reported.
 	RootNoise() []string
+	// RuntimeEntries lists the top-level names in the root that hold the
+	// agent's own runtime state (sessions, caches, credentials). A new entry
+	// with one of them is never taken into the backups.
+	RuntimeEntries() []string
 	// Allowlist returns the agent's outside-root entries for the given GOOS.
 	Allowlist(goos string) []reconcile.AllowEntry
 	// GlobalKeys lists top-level config keys the driver owns.
@@ -110,9 +114,12 @@ type RuleCtx struct {
 	Manifest *backup.Manifest
 }
 
-// Outcome is what a rule step reports: lines for the report and items that
-// need the user's review.
-type Outcome struct{ Lines, Needs []string }
+// Outcome is what a rule step reports: lines for the report and notices the
+// user may want to review. A notice is never a failure.
+type Outcome struct {
+	Lines   []string
+	Notices []Notice
+}
 
 // AcceptPlan is what `accept` would record in the config for agent-specific
 // rules.
@@ -135,10 +142,38 @@ type Rules interface {
 	Before(RuleCtx) (Outcome, error)
 	// After runs once the generic rules are done.
 	After(RuleCtx) (Outcome, error)
-	// Verify checks the files after all rules and returns report lines.
-	Verify(RuleCtx) ([]string, error)
+	// Verify checks the files after all rules; an error is a corrupt result.
+	Verify(RuleCtx) (Outcome, error)
 	// Drift lists differences between the current files and the rules.
 	Drift(RuleCtx) []string
 	// PlanAccept computes what accept would record (read-only).
 	PlanAccept(RuleCtx) (AcceptPlan, error)
 }
+
+// Notice is something worth a look that is never a failure: it is shown as an
+// optional review and stored with the last-sync record.
+type Notice struct {
+	Profile string `json:"profile"`
+	Kind    string `json:"kind"`
+	// Subject is what the notice is about: a block, a heading, a path.
+	Subject string `json:"subject"`
+	Text    string `json:"text"`
+}
+
+// The kinds of notice.
+const (
+	NoticeTempPath     = "temp_path"
+	NoticeOutsideFile  = "outside_file"
+	NoticeOutsideState = "outside_state"
+	NoticeBlock        = "instruction_block"
+	NoticeText         = "instruction_text"
+	NoticeMissingBlock = "instruction_missing"
+	NoticeNativeReview = "native_review"
+	NoticeSection      = "native_review_section"
+	NoticeHeading      = "native_review_heading"
+	NoticeNewEntry     = "new_entry"
+	NoticeNotBackedUp  = "not_backed_up"
+	NoticeLinked       = "linked"
+	NoticeSetting      = "setting_changed"
+	NoticeWarning      = "warning"
+)

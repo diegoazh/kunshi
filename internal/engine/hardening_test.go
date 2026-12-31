@@ -113,7 +113,7 @@ func TestAFailedLastSyncWriteIsAWarning(t *testing.T) {
 	if r.Status != StatusOK {
 		t.Fatalf("%v\n%s", r.Status, joined(r))
 	}
-	if n := strings.Count(joined(r), "warning: the last-sync record of this profile could not be written"); n != 1 {
+	if n := strings.Count(strings.Join(r.Lines, "\n"), "warning: the last-sync record of this profile could not be written"); n != 1 {
 		t.Errorf("want one warning, got %d:\n%s", n, joined(r))
 	}
 }

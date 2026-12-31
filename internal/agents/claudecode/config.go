@@ -29,7 +29,7 @@ type NativeReview struct {
 	AdaptedSections  []AdaptedSection `yaml:"adapted_sections"`
 	ForbiddenPhrases []string         `yaml:"forbidden_phrases"`
 	// IgnoredUpstreamSections lists upstream headings deliberately not
-	// imported; any other heading that is not imported or adapted needs review.
+	// imported; any other heading that is not imported or adapted is a notice.
 	IgnoredUpstreamSections []string `yaml:"ignored_upstream_sections"`
 }
 

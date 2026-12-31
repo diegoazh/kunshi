@@ -6,38 +6,16 @@ import (
 	"testing"
 )
 
-func TestClassifyUnknownBlocksSaysWhereTheyLive(t *testing.T) {
-	in := "<!-- keepme -->\n<!-- inner -->\nx\n<!-- /inner -->\n<!-- /keepme -->\n<!-- dropme -->\n<!-- hidden -->\ny\n<!-- /hidden -->\n<!-- /dropme -->\n<!-- top -->\nz\n<!-- /top -->\n"
-	got, err := ClassifyUnknownBlocks(in, []string{"keepme"}, []string{"dropme"})
-	if err != nil {
-		t.Fatal(err)
+func TestNewTextListsTopLevelTextNotInKnown(t *testing.T) {
+	in := "my note\r\nnew stray\n<!-- thing:start -->\n<!-- b -->\nnew inside block\n<!-- /b -->\n\n"
+	got, err := NewText(in, map[string]bool{"my note": true})
+	if err != nil || !reflect.DeepEqual(got, []string{"new stray", "<!-- thing:start -->"}) {
+		t.Fatalf("got=%q err=%v", got, err)
 	}
-	want := []UnknownBlock{{Name: "inner", KeptParent: "keepme"}, {Name: "hidden"}, {Name: "top"}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got=%+v", got)
+	if got, _ := NewText(in, map[string]bool{"my note": true, "new stray": true, "<!-- thing:start -->": true}); len(got) != 0 {
+		t.Fatalf("got=%q", got)
 	}
-	if _, err := ClassifyUnknownBlocks("<!-- a -->\n", nil, nil); err == nil {
-		t.Error("parse error expected")
-	}
-}
-
-func TestHoldOutNewTextOnlyTouchesTopLevelTextNotInKnown(t *testing.T) {
-	in := "my note\nnew stray\n<!-- thing:start -->\n<!-- b -->\nnew inside block\n<!-- /b -->\n\n"
-	out, held, err := HoldOutNewText(in, map[string]bool{"my note": true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(held, []string{"new stray", "<!-- thing:start -->"}) {
-		t.Fatalf("held=%q", held)
-	}
-	if !strings.Contains(out, "my note\n") || strings.Contains(out, "new stray") || strings.Contains(out, "thing:start") || !strings.Contains(out, "new inside block") {
-		t.Fatalf("out=%q", out)
-	}
-	out2, held2, _ := HoldOutNewText(in, map[string]bool{"my note": true, "new stray": true, "<!-- thing:start -->": true})
-	if len(held2) != 0 || out2 != in {
-		t.Fatalf("held=%q out=%q", held2, out2)
-	}
-	if _, _, err := HoldOutNewText("<!-- a -->\n", nil); err == nil {
+	if _, err := NewText("<!-- a -->\n", nil); err == nil {
 		t.Error("parse error expected")
 	}
 }

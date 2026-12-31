@@ -567,3 +567,46 @@ func validLink(r LinkRecord) error {
 	}
 	return nil
 }
+
+// SummarizeLinks is DescribeLinks in one line: how many linked paths there are,
+// the folder their content was copied to and the ones that need a look.
+// attention reports that one changed or was not fully copied. It returns ""
+// when there is no link and no special file.
+func (m *Manifest) SummarizeLinks(state string, copiesKept bool) (line string, attention bool) {
+	var special, notFull []string
+	for _, e := range m.Entries {
+		if e.Kind == kindSpecial {
+			special = append(special, e.Path)
+		}
+	}
+	for _, r := range m.Links {
+		if r.Status != StatusCopied || len(r.Skipped) > 0 {
+			notFull = append(notFull, r.Path)
+		}
+	}
+	var parts []string
+	if n := len(m.Links); n > 0 {
+		what := "linked content unchanged, no copy kept"
+		switch {
+		case copiesKept:
+			what = "copies in " + filepath.Join(backupDir(state, m.Profile, m.ID), "linked") + "; linked content is never restored automatically"
+		case len(notFull) > 0:
+			what = "no copy kept"
+		}
+		parts = append(parts, fmt.Sprintf("%d symlinked path(s): %s", n, what))
+		if changed := m.LinkedChanged(); copiesKept && len(changed) > 0 {
+			parts, attention = append(parts, "CHANGED during this run, and rollback and restore leave it as it is: "+strings.Join(changed, ", ")), true
+		}
+	}
+	if len(notFull) > 0 {
+		what := "could not be fully backed up: "
+		if !copiesKept {
+			what = "could only be partly read, so whether it changed is not known: "
+		}
+		parts, attention = append(parts, what+strings.Join(notFull, ", ")), true
+	}
+	if len(special) > 0 {
+		parts = append(parts, "special files, never read or backed up: "+strings.Join(special, ", "))
+	}
+	return strings.Join(parts, "; "), attention
+}

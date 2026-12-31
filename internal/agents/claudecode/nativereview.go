@@ -3,27 +3,11 @@ package claudecode
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 )
-
-// Status is the outcome of a native-review regeneration.
-type Status int
-
-const (
-	// StatusOK means Output is complete and may be written.
-	StatusOK Status = iota
-	// StatusFail means upstream no longer fits the template; nothing may be written.
-	StatusFail
-	// StatusNeedsReview means an adapted section's upstream text changed; nothing may be written.
-	StatusNeedsReview
-)
-
-// String returns the status name used in reports.
-func (s Status) String() string {
-	return [...]string{"ok", "fail", "needs_review"}[s]
-}
 
 // NativeReviewInput is everything RegenerateNativeReview needs; no I/O is done.
 //
@@ -38,20 +22,36 @@ func (s Status) String() string {
 // (a level-1 title sits inside a level-4 section, and level-3 sections swallow
 // unrelated level-4 siblings), so the full-section rule cannot express them.
 type NativeReviewInput struct {
-	Template  string
-	Upstream  string // text of the extracted gentle-ai:orchestrator block
+	Template string
+	Upstream string // text of the extracted gentle-ai:orchestrator block
+	// Modules are the other upstream documents. Each heading is looked for in
+	// Upstream first and then in these, in order.
+	Modules   []string
 	Adapted   []AdaptedSection
 	Forbidden []string
 }
 
-// NativeReviewResult reports the outcome. Output is set only for StatusOK.
+// NativeReviewResult reports the outcome.
 type NativeReviewResult struct {
-	Status   Status
-	Output   string
+	// Output is the regenerated file; empty when there are Problems.
+	Output string
+	// Problems are why the file cannot be regenerated.
 	Problems []string
+	// Notes are adapted sections whose upstream text changed or is gone. The
+	// template holds the user's own text, so they do not stop the regeneration.
+	Notes []SectionNote
 	// Hashes holds the current upstream hash of every adapted section found
-	// upstream, also on needs_review so an explicit accept step can record them.
+	// upstream, so accept can record them.
 	Hashes []AdaptedSection
+	// Used lists the Modules that supplied at least one heading.
+	Used []int
+}
+
+// SectionNote is something to review about one adapted section.
+type SectionNote struct {
+	Heading, Text string
+	// Detail is for the steps of a report only.
+	Detail string
 }
 
 type section struct {
@@ -64,15 +64,31 @@ var (
 	placeholderRe = regexp.MustCompile(`^\s*<!--\s*(upstream|upstream-own):(.+?)\s*-->\s*$`)
 )
 
-// RegenerateNativeReview fills the template from the upstream block.
+// RegenerateNativeReview fills the template from the upstream documents.
 func RegenerateNativeReview(in NativeReviewInput) NativeReviewResult {
-	up := splitLines(in.Upstream)
-	secs := parseSections(up)
-	var res NativeReviewResult
-	fail := func(format string, a ...any) {
-		res.Status = StatusFail
-		res.Problems = append(res.Problems, fmt.Sprintf(format, a...))
+	type doc struct {
+		lines []string
+		secs  []section
 	}
+	var docs []doc
+	for _, text := range append([]string{in.Upstream}, in.Modules...) {
+		lines := splitLines(text)
+		docs = append(docs, doc{lines, parseSections(lines)})
+	}
+	var res NativeReviewResult
+	used := make([]bool, len(docs))
+	lookup := func(heading string, own bool) (string, error) {
+		for i, d := range docs {
+			text, err := sectionText(d.lines, d.secs, heading, own)
+			if errors.Is(err, errNoHeading) {
+				continue
+			}
+			used[i] = used[i] || err == nil
+			return text, err
+		}
+		return "", fmt.Errorf("upstream heading %q %w", heading, errNoHeading)
+	}
+	fail := func(format string, a ...any) { res.Problems = append(res.Problems, fmt.Sprintf(format, a...)) }
 
 	var out []string
 	for _, line := range strings.Split(lf(in.Template), "\n") {
@@ -82,7 +98,7 @@ func RegenerateNativeReview(in NativeReviewInput) NativeReviewResult {
 			continue
 		}
 		heading := strings.TrimSpace(m[2])
-		text, err := sectionText(up, secs, heading, m[1] == "upstream-own")
+		text, err := lookup(heading, m[1] == "upstream-own")
 		if err != nil {
 			fail("%v", err)
 			continue
@@ -95,31 +111,34 @@ func RegenerateNativeReview(in NativeReviewInput) NativeReviewResult {
 		out = append(out, strings.TrimSuffix(text, "\n"))
 	}
 
-	var needsReview []string
+	note := func(heading, format string, a ...any) {
+		res.Notes = append(res.Notes, SectionNote{Heading: heading, Text: fmt.Sprintf(format, a...)})
+	}
 	for _, a := range in.Adapted {
-		text, err := sectionText(up, secs, a.Heading, false)
+		text, err := lookup(a.Heading, false)
 		if err != nil {
-			fail("adapted section %q: %v", a.Heading, err)
+			note(a.Heading, "adapted section %q: %v; your text is kept", a.Heading, err)
 			continue
 		}
 		cur := hashText(text)
 		res.Hashes = append(res.Hashes, AdaptedSection{Heading: a.Heading, UpstreamSHA256: cur})
 		if cur != a.UpstreamSHA256 {
-			needsReview = append(needsReview, fmt.Sprintf("adapted section %q: upstream text changed since it was adapted (recorded %.8s, now %.8s); review the local version", a.Heading, a.UpstreamSHA256, cur))
+			note(a.Heading, "adapted section %q: upstream text changed since you adapted it; your text is kept", a.Heading)
+			res.Notes[len(res.Notes)-1].Detail = fmt.Sprintf("adapted section %q: recorded %.8s, now %.8s", a.Heading, a.UpstreamSHA256, cur)
 		}
 	}
-	if res.Status == StatusFail {
-		res.Problems = append(res.Problems, needsReview...)
-		return res
+	for i := 1; i < len(docs); i++ {
+		if used[i] {
+			res.Used = append(res.Used, i-1)
+		}
 	}
-	if len(needsReview) > 0 {
-		res.Status = StatusNeedsReview
-		res.Problems = needsReview
-		return res
+	if len(res.Problems) == 0 {
+		res.Output = strings.Join(out, "\n")
 	}
-	res.Output = strings.Join(out, "\n")
 	return res
 }
+
+var errNoHeading = errors.New("not found")
 
 // UpstreamSectionHash returns the SHA-256 (hex) of the full upstream section,
 // the value recorded in config adapted_sections.
@@ -186,7 +205,7 @@ func sectionText(lines []string, secs []section, heading string, own bool) (stri
 	}
 	switch len(found) {
 	case 0:
-		return "", fmt.Errorf("upstream heading %q not found", heading)
+		return "", fmt.Errorf("upstream heading %q %w", heading, errNoHeading)
 	case 1:
 	default:
 		return "", fmt.Errorf("upstream heading %q appears more than once", heading)

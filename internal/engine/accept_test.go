@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/diegoazh/kunshi/internal/agents"
 	"github.com/diegoazh/kunshi/internal/config"
 )
 
@@ -25,31 +26,28 @@ func (x *tt) reload(path string) *config.Config {
 	return c
 }
 
-func TestAcceptUnknownClaudeMDBlockRecordsDropAndRerunsRules(t *testing.T) {
+func TestAcceptUnknownClaudeMDBlockRecordsKeepAndStopsTheNotice(t *testing.T) {
 	x := newT(t)
 	wr(t, x.fix+"/claude.md", rd(t, x.fix+"/claude.md")+"\n<!-- gentle-ai:newthing -->\nnew\n<!-- /gentle-ai:newthing -->\n")
-	if r := x.syncPersonal(); r.Status != StatusNeedsReview {
-		t.Fatalf("setup: %v", r.Status)
-	}
-	if strings.Contains(rd(t, x.personalRoot+"/CLAUDE.md"), "gentle-ai:newthing") {
-		t.Fatal("setup: the unknown block is held out of CLAUDE.md, accept must learn its name elsewhere")
+	if r := x.syncPersonal(); !noticed(r, agents.NoticeBlock, "gentle-ai:newthing") {
+		t.Fatalf("setup: %v", r.Notices)
 	}
 	path := x.writeConfig()
 	res, err := Accept(x.env, path, "personal")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Status != StatusOK {
+	if res.Status != StatusOK || len(res.Notices) != 0 {
 		t.Fatalf("res=%v\n%s", res.Status, joined(res))
 	}
-	if got := x.reload(path).Profiles[0].PostRules.InstructionFile.DropBlocks; got[len(got)-1] != "gentle-ai:newthing" {
-		t.Errorf("drop_blocks=%v", got)
+	if got := x.reload(path).Profiles[0].PostRules.InstructionFile.KeepBlocks; got[len(got)-1] != "gentle-ai:newthing" {
+		t.Errorf("keep_blocks=%v", got)
 	}
 	md := rd(t, x.personalRoot+"/CLAUDE.md")
-	if strings.Contains(md, "gentle-ai:newthing") || strings.Contains(md, "gentle-ai:persona") {
+	if !strings.Contains(md, "gentle-ai:newthing") || strings.Contains(md, "gentle-ai:persona") {
 		t.Error("post-rules must have been rerun on the reviewed file")
 	}
-	if !strings.Contains(joined(res), `accepted: instruction_file drop_blocks += gentle-ai:newthing`) {
+	if !strings.Contains(joined(res), `accepted: instruction_file keep_blocks += gentle-ai:newthing`) {
 		t.Errorf("report:\n%s", joined(res))
 	}
 }
@@ -57,8 +55,8 @@ func TestAcceptUnknownClaudeMDBlockRecordsDropAndRerunsRules(t *testing.T) {
 func TestAcceptNewUpstreamHeadingUsesStoredSnapshotAfterCLAUDEMDWasFiltered(t *testing.T) {
 	x := newT(t)
 	wr(t, x.fix+"/claude.md", strings.Replace(rd(t, x.fix+"/claude.md"), "### Safety\n", "### Brand New Section\n\ntext\n\n### Safety\n", 1))
-	if r := x.syncPersonal(); r.Status != StatusNeedsReview {
-		t.Fatalf("setup: %v", r.Status)
+	if r := x.syncPersonal(); !noticed(r, agents.NoticeHeading, "Brand New Section") {
+		t.Fatalf("setup: %v", r.Notices)
 	}
 	if strings.Contains(rd(t, x.personalRoot+"/CLAUDE.md"), "gentle-ai:orchestrator") {
 		t.Fatal("setup: CLAUDE.md should already be filtered, so accept needs the stored snapshot")
@@ -80,7 +78,7 @@ func TestAcceptNewUpstreamHeadingUsesStoredSnapshotAfterCLAUDEMDWasFiltered(t *t
 func TestAcceptChangedAdaptedSectionRecordsNewHash(t *testing.T) {
 	x := newT(t)
 	wr(t, x.fix+"/claude.md", strings.Replace(rd(t, x.fix+"/claude.md"), "Pick lenses by consequence, never by file count.", "Pick lenses by consequence, never by file count. NEW.", 1))
-	if r := x.syncPersonal(); r.Status != StatusNeedsReview || !strings.Contains(strings.Join(r.NeedsReview, "\n"), `"Lens selection"`) {
+	if r := x.syncPersonal(); !noticed(r, agents.NoticeSection, "Lens selection") {
 		t.Fatalf("setup: %+v", r)
 	}
 	path := x.writeConfig()
@@ -103,7 +101,7 @@ func TestAcceptChangedAdaptedSectionRecordsNewHash(t *testing.T) {
 		t.Errorf("changed=%d\n%s", changed, joined(res))
 	}
 	x.cfg = newCfg
-	if r := x.syncPersonal(); r.Status != StatusOK {
+	if r := x.syncPersonal(); r.Status != StatusOK || len(r.Notices) != 0 {
 		t.Errorf("after accept the next sync is clean: %v\n%s", r.Status, joined(r))
 	}
 }
@@ -127,14 +125,15 @@ func TestAcceptErrors(t *testing.T) {
 	if _, err := Accept(x.env, x.dir+"/missing.yaml", "personal"); err == nil {
 		t.Error("missing config")
 	}
-	// No snapshot and no source block: nothing to accept against.
-	if _, err := Accept(x.env, path, "personal"); err == nil || !strings.Contains(err.Error(), "source block") {
-		t.Errorf("err=%v", err)
-	}
-	// Template misfit is not acceptable: it needs a template fix.
+	// A template that does not fit keeps the user's file: accept says so.
 	x.syncPersonal()
 	wr(t, x.dir+"/templates/native-review.md", "<!-- upstream:Nope -->\n")
-	if _, err := Accept(x.env, path, "personal"); err == nil || !strings.Contains(err.Error(), "Nope") {
+	if res, err := Accept(x.env, path, "personal"); err != nil || !noticed(res, agents.NoticeNativeReview, "Nope") {
+		t.Errorf("res=%v err=%v", res.Notices, err)
+	}
+	// A template that cannot be read is an error.
+	removeAll(t, x.dir+"/templates/native-review.md")
+	if _, err := Accept(x.env, path, "personal"); err == nil || !strings.Contains(err.Error(), "template") {
 		t.Errorf("err=%v", err)
 	}
 	// work has no native_review: accept just reapplies claude_md.
@@ -157,25 +156,6 @@ func TestAcceptRestoresWhenRerunFails(t *testing.T) {
 	}
 }
 
-func TestSyncUnknownBlockStillRewritesWithKnownListsAndHoldsUnknownOut(t *testing.T) {
-	x := newT(t)
-	wr(t, x.fix+"/claude.md", rd(t, x.fix+"/claude.md")+"\n<!-- gentle-ai:newthing -->\nnew\n<!-- /gentle-ai:newthing -->\n")
-	r := x.syncPersonal()
-	if r.Status != StatusNeedsReview {
-		t.Fatalf("%v\n%s", r.Status, joined(r))
-	}
-	md := rd(t, x.personalRoot+"/CLAUDE.md")
-	if !strings.Contains(md, "acme:core") || !strings.Contains(md, "gentle-ai:engram-protocol") {
-		t.Error("known keep blocks must be kept: the harness must never be lost")
-	}
-	if strings.Contains(md, "gentle-ai:persona") || strings.Contains(md, "gentle-ai:newthing") {
-		t.Error("known drop and the unknown block must be held out")
-	}
-	if !strings.Contains(strings.Join(r.NeedsReview, "\n"), `"gentle-ai:newthing"`) {
-		t.Errorf("needs=%v", r.NeedsReview)
-	}
-}
-
 func TestAcceptLeavesBlockMovedToKeepBlocksAlone(t *testing.T) {
 	x := newT(t)
 	wr(t, x.fix+"/claude.md", rd(t, x.fix+"/claude.md")+"\n<!-- gentle-ai:newthing -->\nnew\n<!-- /gentle-ai:newthing -->\n")
@@ -185,9 +165,13 @@ func TestAcceptLeavesBlockMovedToKeepBlocksAlone(t *testing.T) {
 	if _, err := Accept(x.env, path, "personal"); err != nil {
 		t.Fatal(err)
 	}
-	for _, b := range x.reload(path).Profiles[0].PostRules.InstructionFile.DropBlocks {
+	n := 0
+	for _, b := range x.reload(path).Profiles[0].PostRules.InstructionFile.KeepBlocks {
 		if b == "gentle-ai:newthing" {
-			t.Error("a block the user moved to keep_blocks must not be added to drop_blocks")
+			n++
 		}
+	}
+	if n != 1 {
+		t.Errorf("a block already in keep_blocks must not be added again: %d", n)
 	}
 }

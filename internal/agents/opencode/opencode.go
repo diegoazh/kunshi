@@ -82,6 +82,12 @@ func (driver) Allowlist(string) []reconcile.AllowEntry {
 	}
 }
 
+// RuntimeEntries are the folders and files OpenCode keeps its own state in,
+// and the packages it installs.
+func (driver) RuntimeEntries() []string {
+	return []string{"auth.json", "node_modules", "package.json", "package-lock.json", "bun.lock", "bun.lockb", "log", "logs", "storage", "snapshot", "cache"}
+}
+
 // ParseRules accepts no agent-specific post-rules.
 func (driver) ParseRules(in agents.RulesInput) (agents.Rules, error) {
 	if err := agents.RejectUnknown(ID, in); err != nil {

@@ -106,17 +106,17 @@ func TestReconcileSkipEntryThatIsARealDirectoryIsNotWalked(t *testing.T) {
 	}
 }
 
-func TestReconcileUnknownPathsFailNamingThemAndMergeNeverRuns(t *testing.T) {
+func TestReconcileUnknownPathsAreNamedAndTheMergeRuns(t *testing.T) {
 	home := t.TempDir()
 	put(t, filepath.Join(home, "zzz.txt"), "x")
 	put(t, filepath.Join(home, ".ssh/id_rsa"), "SECRET")
 	called := false
-	_, err := Reconcile(home, agentAllow, func() (string, error) { called = true; return "", nil })
-	if err == nil || !strings.Contains(err.Error(), ".ssh/id_rsa, zzz.txt") || strings.Contains(err.Error(), "SECRET") {
-		t.Fatalf("err=%v", err)
+	res, err := Reconcile(home, agentAllow, func() (string, error) { called = true; return "", nil })
+	if err != nil || strings.Join(res.Unknown, ", ") != ".ssh/id_rsa, zzz.txt" {
+		t.Fatalf("res=%+v err=%v", res, err)
 	}
-	if called {
-		t.Error("merge must not run when something is unknown")
+	if !called {
+		t.Error("the merge still runs")
 	}
 }
 

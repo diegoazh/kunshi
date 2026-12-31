@@ -24,10 +24,11 @@ import (
 // (CLAUDE.md, AGENTS.md).
 type InstructionFile struct {
 	KeepBlocks []string `yaml:"keep_blocks"`
-	// DropBlocks lists blocks deliberately removed; a block in neither list needs review.
+	// DropBlocks lists blocks deliberately removed; a block in neither list is
+	// kept and named in a notice.
 	DropBlocks []string `yaml:"drop_blocks"`
 	// AcceptedText lists exact lines of unmarked text outside blocks that the
-	// user reviewed; any other new such line needs review.
+	// user reviewed; any other new such line is named in a notice.
 	AcceptedText []string `yaml:"accepted_text"`
 	FirstBlock   string   `yaml:"first_block"`
 }

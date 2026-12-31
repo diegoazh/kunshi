@@ -32,7 +32,8 @@ The full description is in the [Security page](https://diegoazh.github.io/kunshi
 - Restore treats the backup manifest as untrusted: paths must be absolute and clean with their real parent inside the profile's configured paths, checked before any write and again before each path is touched. A link a restore creates never widens the allowed area.
 - Links and junctions: a link with an allowed path below it is not created, replaced or followed unless it is already on disk with the recorded target; a link at the profile root is refused. Names are compared by file identity as well as spelling.
 - The state directory, backups and temporary homes the tool creates are private (0700/0600, a protected access list on Windows). An existing state directory is never changed, only reported when other accounts can read it.
-- Each extra profile runs under a temporary `HOME`, isolation is proven before the run, unknown writes outside the profile root fail the profile, and a leak scan fails the profile if the temporary home path appears in files the run changed.
+- Each extra profile runs under a temporary `HOME`, isolation is proven before the run, unknown writes outside the profile root are discarded with the temporary home and named in a notice, and the temporary home path is replaced with the real one in the text files the run changed (what cannot be fixed is named in a notice).
+- A new top-level entry of a profile is added to its backups only when gentle-ai lists a file in it among those it changed, and never while it holds databases, credentials, links, special files or a git repository. A rollback or restore never deletes anything in such an entry.
 - Content behind a symlink is copied into the backup for manual recovery only and is never restored automatically.
 - The tool makes no network connections of its own.
 

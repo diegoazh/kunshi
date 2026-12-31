@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -39,6 +40,9 @@ const (
 type Target struct {
 	Path string
 	Dir  bool
+	// Keep marks a directory nothing is ever removed from: a restore only puts
+	// back the files the backup holds.
+	Keep bool
 }
 
 // Entry records one path as it was when the backup was taken.
@@ -53,14 +57,18 @@ type Entry struct {
 
 // Manifest describes a backup.
 type Manifest struct {
-	Version         int          `json:"version"`
-	ID              string       `json:"id"`
-	Profile         string       `json:"profile"`
-	Created         time.Time    `json:"created"`
-	GentleAIVersion string       `json:"gentle_ai_version"`
-	Entries         []Entry      `json:"entries"`
-	Dirs            []string     `json:"dirs"` // Dir targets, including ones absent at backup time
-	Links           []LinkRecord `json:"links,omitempty"`
+	Version         int       `json:"version"`
+	ID              string    `json:"id"`
+	Profile         string    `json:"profile"`
+	Created         time.Time `json:"created"`
+	GentleAIVersion string    `json:"gentle_ai_version"`
+	Entries         []Entry   `json:"entries"`
+	Dirs            []string  `json:"dirs"` // Dir targets, including ones absent at backup time
+	// AbsentDirs are the Dir targets that did not exist: when the rollback of a
+	// failed run prunes files from one and it ends up empty, it is removed too.
+	AbsentDirs []string     `json:"absent_dirs,omitempty"`
+	KeepDirs   []string     `json:"keep_dirs,omitempty"` // the Dir targets marked Keep
+	Links      []LinkRecord `json:"links,omitempty"`
 
 	state string // the state directory the backup lives in (not stored); its walks of linked content skip it
 }
@@ -118,6 +126,9 @@ func plural(n int, one, many string) string {
 type RestoreResult struct {
 	Restored, Removed, Pruned, LinksKept int
 	Notes                                []string
+	// OwnNotes are Notes without the description of every link, for callers
+	// that summarize the links themselves.
+	OwnNotes []string
 }
 
 var (
@@ -193,6 +204,12 @@ func Create(state, profile string, now time.Time, targets []Target, gentleAIVers
 			continue
 		}
 		m.Dirs = append(m.Dirs, t.Path)
+		if t.Keep {
+			m.KeepDirs = append(m.KeepDirs, t.Path)
+		}
+		if _, err := os.Lstat(t.Path); errors.Is(err, fs.ErrNotExist) {
+			m.AbsentDirs = append(m.AbsentDirs, t.Path)
+		}
 		if err := walkFiles(t.Path, add); err != nil {
 			return nil, err
 		}
@@ -723,6 +740,20 @@ func Restore(state, profile, id, root string, others []string, pruneNew bool) (R
 			}
 			continue
 		}
+		// Putting a link back, or a file where a link now stands, removes what
+		// is there, which never happens in a kept directory.
+		if m.kept(e.Path) && (isLinkKind(e.Kind) || fsutil.LinkKind(e.Path) != "") {
+			fail(&inc.NotRestored, e.Path, "not restored: ", errLinkInKept)
+			continue
+		}
+		if l := m.LinkOnTheWay(e.Path); l != "" {
+			list, what := &inc.NotRestored, "not restored: "
+			if e.Kind == kindAbsent {
+				list, what = &inc.NotRemoved, "not removed: "
+			}
+			fail(list, e.Path, what, fmt.Errorf("%s is a link that was not there when the backup was taken, and nothing is written or removed through it; remove the link and restore again", l))
+			continue
+		}
 		out, err := restoreEntry(state, m, e)
 		switch {
 		case err != nil && e.Kind == kindAbsent:
@@ -775,11 +806,20 @@ func Restore(state, profile, id, root string, others []string, pruneNew bool) (R
 		}
 		keep := func(p string) bool { return known[p] }
 		for _, d := range m.Dirs {
+			if slices.Contains(m.KeepDirs, d) {
+				continue
+			}
 			if err := w.guardPath(d); err != nil {
 				fail(&inc.NotWalked, d, "not pruned: ", err)
 				continue
 			}
 			r := pruneDir(d, keep, inBlocked)
+			if r.pruned > 0 && slices.Contains(m.AbsentDirs, d) && !inBlocked(d) {
+				// Only an empty directory goes, so whatever could not be pruned keeps it.
+				if st, err := os.Lstat(d); err == nil && st.IsDir() {
+					_ = os.Remove(d)
+				}
+			}
 			res.Pruned += r.pruned
 			for _, f := range r.notRemoved {
 				fail(&inc.NotRemoved, f.path, "not removed: ", f.err)
@@ -789,6 +829,8 @@ func Restore(state, profile, id, root string, others []string, pruneNew bool) (R
 			}
 		}
 	}
+	res.Notes = append(res.Notes, m.newInKept()...)
+	res.OwnNotes = res.Notes[:len(res.Notes):len(res.Notes)]
 	res.Notes = append(res.Notes, m.DescribeLinks(state, true)...)
 	if len(inc.Reasons) > 0 {
 		return res, inc
@@ -920,7 +962,11 @@ func Changed(m *Manifest) ([]string, error) {
 	for _, e := range m.Entries {
 		known[e.Path] = e
 		cur, err := snapshot(e.Path)
-		if err != nil {
+		switch {
+		case err != nil && m.kept(e.Path):
+			set[e.Path] = true
+			continue
+		case err != nil:
 			return nil, err
 		}
 		if cur.Kind != e.Kind || cur.SHA256 != e.SHA256 || cur.Link != e.Link {
@@ -928,13 +974,19 @@ func Changed(m *Manifest) ([]string, error) {
 		}
 	}
 	for _, d := range m.Dirs {
-		err := walkFiles(d, func(p string) error {
+		add := func(p string) error {
 			if _, ok := known[p]; !ok {
 				set[p] = true
 			}
 			return nil
-		})
-		if err != nil {
+		}
+		if slices.Contains(m.KeepDirs, d) {
+			for _, p := range readableFiles(d) {
+				_ = add(p)
+			}
+			continue
+		}
+		if err := walkFiles(d, add); err != nil {
 			return nil, err
 		}
 	}
@@ -952,4 +1004,68 @@ func Remove(state, profile, id string) error {
 		return fmt.Errorf("invalid profile or backup id %q/%q", profile, id)
 	}
 	return os.RemoveAll(backupDir(state, profile, id))
+}
+
+// maxNamedNew is how many new files of a kept directory a restore names.
+const maxNamedNew = 10
+
+var errLinkInKept = errors.New("a link is involved and nothing is removed from this directory; see to it by hand")
+
+// kept reports whether p is, or lies in, a directory nothing is removed from.
+func (m *Manifest) kept(p string) bool {
+	return slices.ContainsFunc(m.KeepDirs, func(d string) bool { return sameOrBelow(p, d) })
+}
+
+// readableFiles lists what is not a directory below root, passing over what
+// cannot be read.
+func readableFiles(root string) (files []string) {
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			files = append(files, p)
+		}
+		return nil
+	})
+	return files
+}
+
+// newInKept names the files a restore leaves in the kept directories because
+// the backup does not hold them.
+func (m *Manifest) newInKept() (notes []string) {
+	known := map[string]bool{}
+	for _, p := range entryPaths(m) {
+		known[p] = true
+	}
+	for _, d := range m.KeepDirs {
+		files := slices.DeleteFunc(readableFiles(d), func(p string) bool { return known[p] })
+		if len(files) == 0 {
+			continue
+		}
+		list := strings.Join(files[:min(len(files), maxNamedNew)], ", ")
+		if more := len(files) - maxNamedNew; more > 0 {
+			list += fmt.Sprintf(" and %d more", more)
+		}
+		notes = append(notes, fmt.Sprintf("left in place, not in this backup: %s", list))
+	}
+	return notes
+}
+
+// LinkOnTheWay returns the first folder, from a backed-up directory down to the
+// one holding p, that is now a link or junction the backup did not record there:
+// p would be reached through it. It is "" when there is none.
+func (m *Manifest) LinkOnTheWay(p string) string {
+	for _, d := range m.Dirs {
+		rel, err := filepath.Rel(d, p)
+		if err != nil || rel == "." || !filepath.IsLocal(rel) {
+			continue
+		}
+		at := d
+		for _, part := range strings.Split(rel, string(filepath.Separator)) {
+			recorded := func(e Entry) bool { return e.Path == at && isLinkKind(e.Kind) && linkAsRecorded(e) }
+			if fsutil.LinkKind(at) != "" && !slices.ContainsFunc(m.Entries, recorded) {
+				return at
+			}
+			at = filepath.Join(at, part)
+		}
+	}
+	return ""
 }

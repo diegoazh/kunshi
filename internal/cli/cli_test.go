@@ -102,7 +102,7 @@ func TestHelpDocumentsCommandsAndExitCodes(t *testing.T) {
 		if code != 0 {
 			t.Errorf("%v: code %d", args, code)
 		}
-		for _, w := range []string{"sync [--profile NAME ...] [--dry-run] [--config PATH]", "status [--profile NAME ...]", "restore --profile NAME --backup ID", "accept --profile NAME", "0  ok", "1  error", "2  needs_review"} {
+		for _, w := range []string{"sync [--profile NAME ...] [--dry-run] [--config PATH]", "status [--profile NAME ...]", "restore --profile NAME --backup ID", "accept --profile NAME", "0  ok", "1  error", "2  status only"} {
 			if !strings.Contains(out, w) {
 				t.Errorf("%v: help lacks %q", args, w)
 			}
@@ -125,7 +125,7 @@ func TestUsageErrors(t *testing.T) {
 
 func TestSyncOKExitZeroAndReport(t *testing.T) {
 	x := newFx(t)
-	code, out, errw := x.run("sync", "--config", x.cfg)
+	code, out, errw := x.run("sync", "--verbose", "--config", x.cfg)
 	if code != 0 {
 		t.Fatalf("code=%d\n%s\n%s", code, out, errw)
 	}
@@ -159,25 +159,43 @@ func TestSyncDefaultConfigPathIsUnderHome(t *testing.T) {
 	}
 }
 
-func TestSyncNeedsReviewExitTwoAndHint(t *testing.T) {
+func TestSyncNoticesAreOptionalAndAcceptStopsThem(t *testing.T) {
 	x := newFx(t)
 	os.WriteFile(x.dir+"/claude.md", []byte(claudeMD+"<!-- gentle-ai:new -->\nn\n<!-- /gentle-ai:new -->\n"), 0o644)
 	code, out, _ := x.run("sync", "--config", x.cfg)
-	if code != 2 {
+	if code != 0 {
 		t.Fatalf("code=%d\n%s", code, out)
 	}
-	for _, w := range []string{`"gentle-ai:new"`, "kunshi accept --profile personal", "summary: personal needs_review"} {
+	for _, w := range []string{"personal: ok\n", "\nTo review (optional):\n  personal:\n    - ", `"gentle-ai:new"`} {
 		if !strings.Contains(out, w) {
 			t.Errorf("output lacks %q:\n%s", w, out)
 		}
 	}
-	// accept, then a clean run.
+	for _, w := range []string{"backup ", "verify: ok", "summary:", "== personal =="} {
+		if strings.Contains(out, w) {
+			t.Errorf("short output must not show %q:\n%s", w, out)
+		}
+	}
+	code, out, _ = x.run("status", "--config", x.cfg)
+	if code != 0 || !strings.Contains(out, "to review (optional): ") {
+		t.Errorf("status: code=%d\n%s", code, out)
+	}
 	code, out, errw := x.run("accept", "--profile", "personal", "--config", x.cfg)
-	if code != 0 || !strings.Contains(out, "accepted: instruction_file drop_blocks += gentle-ai:new") {
+	if code != 0 || !strings.Contains(out, "accepted: instruction_file keep_blocks += gentle-ai:new") {
 		t.Fatalf("accept: code=%d\n%s\n%s", code, out, errw)
 	}
-	if code, out, _ := x.run("sync", "--config", x.cfg); code != 0 {
+	if code, out, _ := x.run("sync", "--config", x.cfg); code != 0 || strings.Contains(out, "To review") {
 		t.Fatalf("after accept: code=%d\n%s", code, out)
+	}
+}
+
+func TestSyncVerboseShowsEveryStep(t *testing.T) {
+	x := newFx(t)
+	code, out, _ := x.run("sync", "--verbose", "--config", x.cfg)
+	for _, w := range []string{"== personal ==", "  backup ", "verify: ok", "status: ok", "summary: personal ok"} {
+		if code != 0 || !strings.Contains(out, w) {
+			t.Errorf("code=%d, output lacks %q:\n%s", code, w, out)
+		}
 	}
 }
 
@@ -312,7 +330,7 @@ func TestSyncReportsSweptLeftovers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(left, ".kunshi-owner"), []byte(x.dir+"/state\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errw := x.run("sync", "--config", x.cfg)
+	code, out, errw := x.run("sync", "--verbose", "--config", x.cfg)
 	if code != 0 || !strings.Contains(out, "removed 1 leftover temporary HOME(s) from an interrupted run") {
 		t.Fatalf("code=%d\n%s\n%s", code, out, errw)
 	}

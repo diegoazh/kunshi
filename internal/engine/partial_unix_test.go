@@ -41,7 +41,7 @@ func TestPartlyReadLinkedContentDropsTheBackupAndIsLeakScannedWithANote(t *testi
 	if r.BackupID != "" || !strings.Contains(out, "no changes; backup removed") {
 		t.Errorf("an unchanged sync drops its backup: %q\n%s", r.BackupID, out)
 	}
-	if !strings.Contains(out, "linked content could only be partly read, so whether it changed is not known; no copy kept") {
+	if !strings.Contains(out, "could only be partly read, so whether it changed is not known") {
 		t.Errorf("the report must say what is not known:\n%s", out)
 	}
 	for _, line := range strings.Split(out, "\n") {

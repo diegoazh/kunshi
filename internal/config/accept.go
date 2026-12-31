@@ -15,7 +15,7 @@ import (
 // Acceptance is what `kunshi accept` records after the user has
 // reviewed upstream changes to the instruction file.
 type Acceptance struct {
-	DropBlocks   []string // appended to instruction_file.drop_blocks
+	KeepBlocks   []string // appended to instruction_file.keep_blocks
 	AcceptedText []string // appended to instruction_file.accepted_text
 }
 
@@ -32,11 +32,11 @@ func Accept(path, home, profile, alias string, a Acceptance, extra func(postRule
 		if prof == nil {
 			return false, fmt.Errorf("profile %q not found in %s", profile, path)
 		}
-		if len(a.DropBlocks)+len(a.AcceptedText) == 0 && extra == nil {
+		if len(a.KeepBlocks)+len(a.AcceptedText) == 0 && extra == nil {
 			return false, nil
 		}
 		rules := yamledit.Child(prof, "post_rules", false)
-		if len(a.DropBlocks)+len(a.AcceptedText) > 0 {
+		if len(a.KeepBlocks)+len(a.AcceptedText) > 0 {
 			cm := yamledit.Child(rules, "instruction_file", false)
 			if cm == nil && alias != "" {
 				cm = yamledit.Child(rules, alias, false)
@@ -44,8 +44,8 @@ func Accept(path, home, profile, alias string, a Acceptance, extra func(postRule
 			if cm == nil {
 				return false, fmt.Errorf("profile %q has no instruction_file rule", profile)
 			}
-			if len(a.DropBlocks) > 0 {
-				yamledit.AppendUnique(yamledit.Child(cm, "drop_blocks", true), a.DropBlocks)
+			if len(a.KeepBlocks) > 0 {
+				yamledit.AppendUnique(yamledit.Child(cm, "keep_blocks", true), a.KeepBlocks)
 			}
 			if len(a.AcceptedText) > 0 {
 				yamledit.AppendUnique(yamledit.Child(cm, "accepted_text", true), a.AcceptedText)

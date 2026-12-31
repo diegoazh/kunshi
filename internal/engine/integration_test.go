@@ -75,7 +75,7 @@ func TestIntegrationRealGentleAI(t *testing.T) {
 		}
 		t.Logf("round %d gentle-ai version: %s", round, rep.GentleAIVersion)
 		for _, r := range rep.Results {
-			t.Logf("round %d %s: %s\n  %s\n  needs_review: %v", round, r.Name, r.Status, strings.Join(r.Lines, "\n  "), r.NeedsReview)
+			t.Logf("round %d %s: %s\n  %s\n  notices: %v", round, r.Name, r.Status, strings.Join(r.Lines, "\n  "), r.Notices)
 			if r.Status == StatusFailed {
 				t.Fatalf("%s failed: %v", r.Name, r.Err)
 			}
@@ -254,7 +254,7 @@ func TestIntegrationRealGentleAICodexAndOpenCode(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, r := range rep.Results {
-			t.Logf("round %d %s: %s\n  %s\n  needs_review: %v", round, r.Name, r.Status, strings.Join(r.Lines, "\n  "), r.NeedsReview)
+			t.Logf("round %d %s: %s\n  %s\n  notices: %v", round, r.Name, r.Status, strings.Join(r.Lines, "\n  "), r.Notices)
 			if r.Status == StatusFailed {
 				t.Fatalf("%s failed: %v", r.Name, r.Err)
 			}

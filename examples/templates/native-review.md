@@ -11,7 +11,8 @@ configured as `source_block`:
   next heading of any level.
 
 The headings below are examples; use headings that exist in your upstream
-block. If one is missing upstream, the sync fails and nothing is written.
+block or in the Markdown files under `<root>/gentle-ai/`. If one is missing
+upstream, the target file is left as it is and the sync says why.
 
 ## Entry rule
 

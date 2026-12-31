@@ -107,7 +107,7 @@ func TestSyncDoesNotPruneAfterAFailure(t *testing.T) {
 	x := newT(t)
 	x.withBackups("work", "{keep: 1}")
 	x.seedBackups("work", oldIDs...)
-	x.set("FAKE_LEAK", "1")
+	x.set("FAKE_PARTIAL", "1")
 	rep, _ := x.sync(SyncOptions{Profiles: []string{"work"}})
 	r := x.result(rep, "work")
 	if r.Status != StatusFailed || strings.Contains(joined(r), "old backup") {
@@ -118,17 +118,16 @@ func TestSyncDoesNotPruneAfterAFailure(t *testing.T) {
 	}
 }
 
-func TestSyncDoesNotPruneWhenSomethingNeedsReview(t *testing.T) {
+func TestSyncPrunesAlsoWithNotices(t *testing.T) {
 	x := newT(t)
 	x.withBackups("personal", "{keep: 1}")
 	x.seedBackups("personal", oldIDs...)
 	wr(t, x.fix+"/claude.md", rd(t, x.fix+"/claude.md")+"\n<!-- gentle-ai:newthing -->\nnew\n<!-- /gentle-ai:newthing -->\n")
-	rep, _ := x.sync(SyncOptions{Profiles: []string{"personal"}})
-	r := x.result(rep, "personal")
-	if r.Status != StatusNeedsReview || strings.Contains(joined(r), "old backup") {
+	r := x.run("personal")
+	if len(r.Notices) == 0 || !strings.Contains(joined(r), "old backup") {
 		t.Fatalf("%v\n%s", r.Status, joined(r))
 	}
-	if len(x.ids("personal")) != 5 {
+	if len(x.ids("personal")) != 1 {
 		t.Errorf("ids=%v", x.ids("personal"))
 	}
 }

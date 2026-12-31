@@ -77,13 +77,13 @@ func TestNoRulesDoesNothing(t *testing.T) {
 	if r.NeedsInstruction() || r.Targets() != nil || r.Allowed() != nil || r.Drift(RuleCtx{}) != nil {
 		t.Error("NoRules must be inert")
 	}
-	if o, err := r.Before(RuleCtx{}); err != nil || len(o.Lines)+len(o.Needs) != 0 {
+	if o, err := r.Before(RuleCtx{}); err != nil || len(o.Lines)+len(o.Notices) != 0 {
 		t.Error("Before")
 	}
-	if o, err := r.After(RuleCtx{}); err != nil || len(o.Lines)+len(o.Needs) != 0 {
+	if o, err := r.After(RuleCtx{}); err != nil || len(o.Lines)+len(o.Notices) != 0 {
 		t.Error("After")
 	}
-	if l, err := r.Verify(RuleCtx{}); err != nil || l != nil {
+	if o, err := r.Verify(RuleCtx{}); err != nil || len(o.Lines)+len(o.Notices) != 0 {
 		t.Error("Verify")
 	}
 	if p, err := r.PlanAccept(RuleCtx{}); err != nil || p != nil {

@@ -49,13 +49,13 @@ kunshi sync
 
 ## 3. Read the result
 
-The report lists each profile and ends with a summary line. The exit code tells you what to do:
+The report has one line per profile, followed by a `To review (optional)` list when there is something to look at. The exit code tells you what to do:
 
 | Exit code | Meaning | Do |
 | --- | --- | --- |
-| 0 | ok | nothing |
+| 0 | ok | nothing; reviewing the list is optional |
 | 1 | a profile failed (it was restored from its backup), or bad usage or config | read the message |
-| 2 | something is undecided | read the report, then run `kunshi accept --profile NAME` |
+| 2 | `status` only: drift, or a last sync that failed or never finished | read what `status` says |
 
 ## 4. Check state any time
 

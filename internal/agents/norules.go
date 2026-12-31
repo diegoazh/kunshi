@@ -27,7 +27,7 @@ func (NoRules) Before(RuleCtx) (Outcome, error) { return Outcome{}, nil }
 func (NoRules) After(RuleCtx) (Outcome, error) { return Outcome{}, nil }
 
 // Verify implements Rules.
-func (NoRules) Verify(RuleCtx) ([]string, error) { return nil, nil }
+func (NoRules) Verify(RuleCtx) (Outcome, error) { return Outcome{}, nil }
 
 // Drift implements Rules.
 func (NoRules) Drift(RuleCtx) []string { return nil }

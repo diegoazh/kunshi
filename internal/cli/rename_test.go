@@ -331,7 +331,7 @@ func TestARenameThatFinishesBeforeTheLockIsSeen(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"sync"}, "== main =="},
+		{[]string{"sync"}, "main: ok"},
 		{[]string{"sync", "--profile", "personal"}, `unknown profile "personal"`},
 		{[]string{"restore", "--profile", "personal", "--backup", "x"}, `unknown profile "personal"`},
 	} {

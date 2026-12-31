@@ -117,16 +117,14 @@ func TestCodexExtraProfileUsesCodexHomeAndLeavesNoTempPathBehind(t *testing.T) {
 	}
 }
 
-func TestCodexLeakOfTempHomeInConfigTomlFailsAndRestores(t *testing.T) {
+func TestCodexTempHomeInConfigTomlIsReplaced(t *testing.T) {
 	m := newMulti(t)
-	m.set("FAKE_LEAKFILE", "config.toml")
+	m.set("FAKE_TEMPPATHS", "config.toml")
 	wr(t, m.cxWork+"/config.toml", "model = \"x\"\n")
 	r := m.one("cx-work")
-	if r.Status != StatusFailed || !strings.Contains(r.Err.Error(), "leaked") || !strings.Contains(r.Err.Error(), "config.toml") {
-		t.Fatalf("status=%v err=%v", r.Status, r.Err)
-	}
-	if rd(t, m.cxWork+"/config.toml") != "model = \"x\"\n" || rd(t, m.cxWork+"/AGENTS.md") != "old\n" {
-		t.Error("the profile must be restored from its backup")
+	got := rd(t, m.cxWork+"/config.toml")
+	if r.Status != StatusOK || !strings.Contains(got, "link="+canon(t, m.cxWork)) && !strings.Contains(got, "link="+filepath.Clean(m.cxWork)) || strings.Contains(got, tempPrefix) {
+		t.Fatalf("status=%v err=%v\n%s", r.Status, r.Err, got)
 	}
 }
 
@@ -175,7 +173,7 @@ func TestOpenCodeDirectLayoutForRootsNamedOpencodeReportsStraysNextToRoot(t *tes
 	if env["XDG_CONFIG_HOME"] != parent || env["ROOT"] != filepath.Join(parent, "opencode") {
 		t.Errorf("env=%v", env)
 	}
-	if out := joined(r); !strings.Contains(out, "notice: new entries next to the profile root") || !strings.Contains(out, "go-telemetry.txt") {
+	if out := joined(r); !strings.Contains(out, "new entries next to the profile root") || !strings.Contains(out, "go-telemetry.txt") {
 		t.Errorf("a new entry next to the root must be reported:\n%s", out)
 	}
 }
@@ -197,8 +195,8 @@ func TestAllowlistIsPerAgent(t *testing.T) {
 	if r := m.one("oc-link"); r.Status != StatusOK || !strings.Contains(joined(r), "discarded 2 global file(s)") {
 		t.Errorf("opencode may leave its launcher: %s", joined(r))
 	}
-	if r := m.one("cx-work"); r.Status != StatusFailed || !strings.Contains(r.Err.Error(), ".gentle-ai/bin/opencode") {
-		t.Errorf("codex may not: %v", r.Err)
+	if r := m.one("cx-work"); r.Status != StatusOK || !noticed(r, "outside_file", ".gentle-ai/bin/opencode") {
+		t.Errorf("codex does not know it: %v", r.Notices)
 	}
 }
 
