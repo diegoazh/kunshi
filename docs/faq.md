@@ -1,8 +1,8 @@
 # FAQ and troubleshooting
 
-## Why did the run end with exit code 2?
+## What is "To review (optional)"?
 
-Something is undecided: a new instruction-file block, new unmarked text, or a new upstream review heading that your rules do not list. Read the report, then run `kunshi accept --profile NAME`. To keep a block instead of dropping it, add it to `keep_blocks` by hand and sync again. `status` also exits 2 when it finds drift or a last sync that failed or never finished.
+Things a sync accepted and you may want to look at: a new instruction-file block, new text, a new upstream heading, a new folder. The profile is `ok` and nothing is required of you. Run `kunshi accept --profile NAME` to stop the notices about blocks, text and headings. To remove a block instead, add it to `drop_blocks` and sync again. `status` exits 2 only for drift or a last sync that failed or never finished.
 
 ## My dry run says `FAILED: CLAUDE.md: ... no such file`
 

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"strings"
 
 	"github.com/diegoazh/kunshi/internal/backup"
 	"github.com/diegoazh/kunshi/internal/config"
@@ -57,15 +56,6 @@ func drift(env Env, cfg *config.Config, p config.Profile, last *LastSync) []stri
 	var d []string
 	add := func(format string, a ...any) { d = append(d, fmt.Sprintf(format, a...)) }
 
-	// Held-out blocks and text are no longer in the instruction file, so the
-	// file alone cannot show them: the pending record and the last sync do.
-	pend := ruleCtx{env: env, p: p}.loadPending()
-	for _, b := range pend.Blocks {
-		add("pending: block %s was held out of %s by the last sync (run accept)", b, name)
-	}
-	if len(pend.Text) > 0 {
-		add("pending: new unmarked text was held out of %s by the last sync (first line: %q); run accept", name, truncate(pend.Text[0], 80))
-	}
 	if last != nil {
 		switch last.Status {
 		case StatusRunning:
@@ -73,9 +63,6 @@ func drift(env Env, cfg *config.Config, p config.Profile, last *LastSync) []stri
 		case StatusFailed:
 			add("last sync failed (%s): %s", last.Time.Format("2006-01-02T15:04:05Z07:00"), last.Error)
 		}
-	}
-	if last != nil && last.Status == StatusNeedsReview {
-		add("last sync ended needs_review: %s", strings.Join(last.NeedsReview, "; "))
 	}
 	if cm := pr.InstructionFile; cm != nil {
 		data, err := os.ReadFile(pa.instr)
@@ -91,8 +78,6 @@ func drift(env Env, cfg *config.Config, p config.Profile, last *LastSync) []stri
 					case n.Name == "":
 					case slices.Contains(cm.DropBlocks, n.Name):
 						add("%s: block %s is present but listed in drop_blocks", name, n.Name)
-					case !slices.Contains(cm.KeepBlocks, n.Name):
-						add("%s: block %s is in neither keep_blocks nor drop_blocks", name, n.Name)
 					}
 					walk(n.Children)
 				}

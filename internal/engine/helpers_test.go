@@ -189,7 +189,11 @@ func (x *tt) writeConfig() string {
 }
 
 func joined(r ProfileResult) string {
-	return strings.Join(r.Lines, "\n") + "\n" + strings.Join(r.NeedsReview, "\n")
+	out := strings.Join(r.Lines, "\n")
+	for _, n := range r.Notices {
+		out += "\n" + n.Text
+	}
+	return out
 }
 
 func removeAll(t *testing.T, p string) {

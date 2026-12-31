@@ -167,7 +167,7 @@ func TestSyncPrunesWithTheSettingsOfTheConfig(t *testing.T) {
 	x := newFx(t)
 	x.setBackups("{keep: 2}")
 	x.seed("personal", oldIDs...)
-	code, out, _ := x.run("sync", "--config", x.cfg)
+	code, out, _ := x.run("sync", "--verbose", "--config", x.cfg)
 	if code != ExitOK {
 		t.Fatalf("code=%d\n%s", code, out)
 	}

@@ -7,9 +7,9 @@ kunshi decides **where** a Gentle AI™ run lands and **which post-rules** run a
 1. **Preflight.** The root exists and is a real directory (not a symlink, on Windows not a junction). A default profile's root is the agent's default root. The binary exists. `gentle-ai version` is recorded.
 2. **Backup** of the driver's targets (see [Backups and restore](/backups-and-restore)).
 3. **Isolation proof and stock run.** The tool computes where gentle-ai will resolve its root given the exact environment about to be used, and refuses to run if that is not the profile root. It then runs `gentle-ai sync --agent <agent>` with `GENTLE_AI_NO_SELF_UPDATE=1`.
-4. **Reconcile writes outside the root** (extra profiles). Whatever is left in the temporary home is classified by an allowlist: skipped, merged (Claude Code's `.claude.json` `mcpServers`), discarded, or an error naming the path. Unknown paths fail the profile.
-5. **Leak scan** (extra profiles). Any file the run changed in the profile that contains the temporary home path fails the profile. Linked content and new top-level entries are scanned too, read-only.
-6. **Post-rules.** The agent's own first (Claude Code `native_review`), then `rewrite_config_root_paths`, the instruction-file filter with its held-out checks, then the agent's own last (`output_style`, MCP guard).
+4. **Reconcile writes outside the root** (extra profiles). Whatever is left in the temporary home is classified by an allowlist: skipped, merged (Claude Code's `.claude.json` `mcpServers`) or discarded. An unknown path is discarded with the temporary home and named in a notice.
+5. **Temporary paths** (extra profiles). In every file the run changed or created in the profile, the temporary home path is replaced with the real one. What cannot be fixed (linked content, an unreadable file, a file that is not text) is a notice.
+6. **Post-rules.** The agent's own first (Claude Code `native_review`), then `rewrite_config_root_paths`, the instruction-file block filter, then the agent's own last (`output_style`, MCP guard).
 7. **Verify.** Instruction-file markers parse, agent JSON files are valid, backup hashes are intact.
 
 On failure after the backup, that profile is restored and the others continue.
@@ -22,7 +22,7 @@ On failure after the backup, that profile is restored and the others continue.
 | `HOME` | your real `HOME`, as running gentle-ai by hand | a temporary `HOME` arranged so the profile root looks like the agent's config directory |
 | Per-profile gentle-ai home | n/a | persistent under the state directory, seeded once from your real `~/.gentle-ai/state.json` |
 
-For an extra profile nothing gentle-ai writes can land in your real home unnoticed. A default profile writes exactly what stock gentle-ai writes.
+For an extra profile nothing gentle-ai writes outside the profile reaches your real home. A default profile writes exactly what stock gentle-ai writes.
 
 ## Drivers per agent
 

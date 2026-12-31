@@ -93,7 +93,7 @@ func TestMergeDoesNotReplaceALinkedStateFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.put(t, filepath.Join(f.tmpHome, ".claude.json"), `{"mcpServers":{"new":{"command":"n"}},"oauth":{"token":"SECRET-TOKEN"},"userID":"SECRET-ID"}`)
-	desc, err := o.Merge(f.tmpHome)
+	desc, _, err := o.Merge(f.tmpHome)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestMergeNamesTheServersItDidNotMergeIntoALinkedStateFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.put(t, filepath.Join(f.tmpHome, ".claude.json"), `{"userID":"SECRET-ID","oauth":{"token":"SECRET-TOKEN"},"mcpServers":{"keep":{"command":"SECRET-CMD-CHANGED"},"same":{"command":"s"},"fresh":{"command":"SECRET-CMD-NEW"}}}`)
-	desc, err := o.Merge(f.tmpHome)
+	desc, _, err := o.Merge(f.tmpHome)
 	if err != nil {
 		t.Fatal(err)
 	}

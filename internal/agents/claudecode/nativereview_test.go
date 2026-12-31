@@ -21,7 +21,7 @@ func sum(s string) string {
 
 func TestRegenerateFillsFullAndOwnSections(t *testing.T) {
 	res := RegenerateNativeReview(NativeReviewInput{Template: tmpl, Upstream: upstream})
-	if res.Status != StatusOK || len(res.Problems) != 0 {
+	if len(res.Problems) != 0 {
 		t.Fatalf("res=%+v", res)
 	}
 	want := "# Local\n\n## Alpha\n\nalpha body\n\n```\n# not a heading\n```\n\n### Alpha child\n\nchild body\n\nlocal text\n\n## Beta\n\nbeta body\n"
@@ -32,14 +32,14 @@ func TestRegenerateFillsFullAndOwnSections(t *testing.T) {
 
 func TestRegenerateOwnExcludesChildren(t *testing.T) {
 	res := RegenerateNativeReview(NativeReviewInput{Template: "<!-- upstream-own:Alpha -->\n", Upstream: upstream})
-	if res.Status != StatusOK || strings.Contains(res.Output, "Alpha child") || !strings.HasSuffix(res.Output, "```\n") {
+	if len(res.Problems) != 0 || strings.Contains(res.Output, "Alpha child") || !strings.HasSuffix(res.Output, "```\n") {
 		t.Fatalf("res=%+v", res)
 	}
 }
 
 func TestRegenerateFailsOnMissingHeadingAndWritesNothing(t *testing.T) {
 	res := RegenerateNativeReview(NativeReviewInput{Template: "<!-- upstream:Nope -->\n", Upstream: upstream})
-	if res.Status != StatusFail || res.Output != "" || len(res.Problems) != 1 || !strings.Contains(res.Problems[0], `"Nope"`) {
+	if len(res.Problems) == 0 || res.Output != "" || len(res.Problems) != 1 || !strings.Contains(res.Problems[0], `"Nope"`) {
 		t.Fatalf("res=%+v", res)
 	}
 }
@@ -47,14 +47,14 @@ func TestRegenerateFailsOnMissingHeadingAndWritesNothing(t *testing.T) {
 func TestRegenerateFailsOnAmbiguousHeading(t *testing.T) {
 	up := upstream + "\n## Beta\n\nagain\n"
 	res := RegenerateNativeReview(NativeReviewInput{Template: tmpl, Upstream: up})
-	if res.Status != StatusFail || !strings.Contains(strings.Join(res.Problems, "\n"), "more than once") {
+	if len(res.Problems) == 0 || !strings.Contains(strings.Join(res.Problems, "\n"), "more than once") {
 		t.Fatalf("res=%+v", res)
 	}
 }
 
 func TestRegenerateFailsOnForbiddenPhrase(t *testing.T) {
 	res := RegenerateNativeReview(NativeReviewInput{Template: tmpl, Upstream: upstream, Forbidden: []string{"child body"}})
-	if res.Status != StatusFail || res.Output != "" {
+	if len(res.Problems) == 0 || res.Output != "" {
 		t.Fatalf("res=%+v", res)
 	}
 	if p := strings.Join(res.Problems, "\n"); !strings.Contains(p, `"child body"`) || !strings.Contains(p, `"Alpha"`) {
@@ -64,7 +64,7 @@ func TestRegenerateFailsOnForbiddenPhrase(t *testing.T) {
 
 func TestRegenerateForbiddenPhraseIgnoredInLocalText(t *testing.T) {
 	res := RegenerateNativeReview(NativeReviewInput{Template: tmpl, Upstream: upstream, Forbidden: []string{"local text"}})
-	if res.Status != StatusOK {
+	if len(res.Problems) != 0 {
 		t.Fatalf("res=%+v", res)
 	}
 }
@@ -76,30 +76,30 @@ func TestRegenerateAdaptedSections(t *testing.T) {
 	}
 	ok := RegenerateNativeReview(NativeReviewInput{Template: tmpl, Upstream: upstream,
 		Adapted: []AdaptedSection{{Heading: "Gamma", UpstreamSHA256: gamma}}})
-	if ok.Status != StatusOK || len(ok.Hashes) != 1 || ok.Hashes[0] != (AdaptedSection{Heading: "Gamma", UpstreamSHA256: gamma}) {
+	if ok.Output == "" || len(ok.Notes) != 0 || len(ok.Hashes) != 1 || ok.Hashes[0] != (AdaptedSection{Heading: "Gamma", UpstreamSHA256: gamma}) {
 		t.Fatalf("ok=%+v", ok)
 	}
 
 	stale := RegenerateNativeReview(NativeReviewInput{Template: tmpl, Upstream: upstream,
 		Adapted: []AdaptedSection{{Heading: "Gamma", UpstreamSHA256: sum("old")}}})
-	if stale.Status != StatusNeedsReview || stale.Output != "" || !strings.Contains(strings.Join(stale.Problems, "\n"), `"Gamma"`) {
+	if stale.Output != ok.Output || len(stale.Problems) != 0 || len(stale.Notes) != 1 || stale.Notes[0].Heading != "Gamma" {
 		t.Fatalf("stale=%+v", stale)
 	}
 	if stale.Hashes[0].UpstreamSHA256 != gamma {
-		t.Errorf("needs_review must still expose the current hash: %+v", stale.Hashes)
+		t.Errorf("a changed section must still expose the current hash: %+v", stale.Hashes)
 	}
 
 	gone := RegenerateNativeReview(NativeReviewInput{Template: tmpl, Upstream: upstream,
 		Adapted: []AdaptedSection{{Heading: "Removed", UpstreamSHA256: sum("x")}}})
-	if gone.Status != StatusFail || gone.Output != "" {
+	if gone.Output != ok.Output || len(gone.Notes) != 1 || !strings.Contains(gone.Notes[0].Text, "not found") {
 		t.Fatalf("gone=%+v", gone)
 	}
 }
 
-func TestRegenerateFailBeatsNeedsReview(t *testing.T) {
+func TestRegenerateProblemsGiveNoOutput(t *testing.T) {
 	res := RegenerateNativeReview(NativeReviewInput{Template: "<!-- upstream:Nope -->\n", Upstream: upstream,
 		Adapted: []AdaptedSection{{Heading: "Gamma", UpstreamSHA256: sum("old")}}})
-	if res.Status != StatusFail || len(res.Problems) != 2 {
+	if res.Output != "" || len(res.Problems) != 1 || len(res.Notes) != 1 {
 		t.Fatalf("res=%+v", res)
 	}
 }
@@ -121,8 +121,8 @@ func TestRegenerateReproducesInstalledNativeReview(t *testing.T) {
 		Adapted:   nr.AdaptedSections,
 		Forbidden: nr.ForbiddenPhrases,
 	})
-	if res.Status != StatusOK {
-		t.Fatalf("status=%v problems=%v", res.Status, res.Problems)
+	if len(res.Problems) != 0 || len(res.Notes) != 0 {
+		t.Fatalf("problems=%v notes=%v", res.Problems, res.Notes)
 	}
 	if res.Output != mustRead(t, "testdata/native-review.installed.md") {
 		t.Fatal("regenerated output differs from installed native-review.md")
@@ -137,8 +137,8 @@ func TestRegenerateGoldenDetectsUpstreamDrift(t *testing.T) {
 	up := strings.Replace(mustRead(t, "testdata/orch.md"), "Pick lenses by consequence, never by file count.", "Pick lenses by consequence, never by file count. NEW.", 1)
 	res := RegenerateNativeReview(NativeReviewInput{Template: mustRead(t, "testdata/native-review.template.md"),
 		Upstream: up, Adapted: nr.AdaptedSections, Forbidden: nr.ForbiddenPhrases})
-	if res.Status != StatusNeedsReview || !strings.Contains(strings.Join(res.Problems, "\n"), `"Lens selection"`) || res.Output != "" {
-		t.Fatalf("res=%v %v", res.Status, res.Problems)
+	if len(res.Notes) != 1 || res.Notes[0].Heading != "Lens selection" || res.Output != mustRead(t, "testdata/native-review.installed.md") {
+		t.Fatalf("res=%v %v", res.Notes, res.Problems)
 	}
 }
 
@@ -164,8 +164,8 @@ func TestRegenerateFromExtractedBlockOfUnfilteredClaudeMD(t *testing.T) {
 	nr := goldenNR(t)
 	res := RegenerateNativeReview(NativeReviewInput{Template: mustRead(t, "testdata/native-review.template.md"),
 		Upstream: block.Inner(), Adapted: nr.AdaptedSections, Forbidden: nr.ForbiddenPhrases})
-	t.Logf("status=%v problems=%v", res.Status, res.Problems)
-	if res.Status == StatusFail {
+	t.Logf("notes=%v problems=%v", res.Notes, res.Problems)
+	if len(res.Problems) != 0 {
 		t.Fatalf("extracted block does not fit the template: %v", res.Problems)
 	}
 }
@@ -187,7 +187,7 @@ func TestCRLFUpstreamAndTemplateGiveTheSameHashesAndOutputAsLF(t *testing.T) {
 	adapted := []AdaptedSection{{Heading: "Alpha", UpstreamSHA256: lfHash}}
 	want := RegenerateNativeReview(NativeReviewInput{Template: tmpl, Upstream: upstream, Adapted: adapted})
 	got := RegenerateNativeReview(NativeReviewInput{Template: crlf(tmpl), Upstream: crlf(upstream), Adapted: adapted})
-	if got.Status != StatusOK || got.Output != want.Output || strings.Contains(got.Output, "\r") {
+	if len(got.Problems) != 0 || got.Output != want.Output || strings.Contains(got.Output, "\r") {
 		t.Fatalf("CRLF run %+v, LF run %+v", got, want)
 	}
 	if got.Hashes[0].UpstreamSHA256 != lfHash {

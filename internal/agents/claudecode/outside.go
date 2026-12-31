@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/diegoazh/kunshi/internal/agents"
 	"github.com/diegoazh/kunshi/internal/fsutil"
 	"github.com/diegoazh/kunshi/internal/jsonedit"
 )
@@ -40,28 +41,34 @@ func (o *outside) Seed(tempHome string) error {
 }
 
 // Merge applies the server changes the run made to the temporary copy.
-func (o *outside) Merge(tempHome string) (string, error) {
+func (o *outside) Merge(tempHome string) (string, []agents.Notice, error) {
 	const unchanged = "mcpServers unchanged"
 	after, err := os.ReadFile(filepath.Join(tempHome, stateFile))
 	if errors.Is(err, fs.ErrNotExist) {
-		return unchanged, nil
+		return unchanged, nil, nil
 	}
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	added, changed, removed, err := mergeMCP(o.seed, after, o.dest)
+	added, changed, removed, other, err := mergeMCP(o.seed, after, o.dest)
+	var notices []agents.Notice
+	if len(other) > 0 {
+		keys := strings.Join(other, ", ")
+		notices = append(notices, agents.Notice{Kind: agents.NoticeOutsideState, Subject: keys, Text: ".claude.json: gentle-ai changed top-level keys other than mcpServers; they were not merged, to protect your state: " + keys})
+	}
 	parts := serverChanges(added, changed, removed)
 	var lk *linkedDestError
 	if errors.As(err, &lk) {
-		return fmt.Sprintf("mcpServers changes NOT merged (%s): .claude.json is a symlink to %s (this tool never replaces a link with a regular file); merge them by hand if needed", strings.Join(parts, "; "), lk.target), nil
+		text := fmt.Sprintf("mcpServers changes NOT merged (%s): .claude.json is a symlink to %s (this tool never replaces a link with a regular file); merge them by hand if needed", strings.Join(parts, "; "), lk.target)
+		return text, append(notices, agents.Notice{Kind: agents.NoticeLinked, Subject: ".claude.json", Text: text}), nil
 	}
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if len(parts) == 0 {
-		return unchanged, nil
+		return unchanged, notices, nil
 	}
-	return "merged mcpServers (" + strings.Join(parts, "; ") + ")", nil
+	return "merged mcpServers (" + strings.Join(parts, "; ") + ")", notices, nil
 }
 
 // serverChanges lists what a run did to the servers, by name only: "added a, b",
@@ -95,7 +102,7 @@ func sameJSON(a, b json.RawMessage) bool {
 	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
 }
 
-func mergeMCP(seed, after []byte, dest string) (added, changed, removed []string, err error) {
+func mergeMCP(seed, after []byte, dest string) (added, changed, removed, other []string, err error) {
 	before, err := parseTop(seed)
 	if err != nil {
 		return
@@ -104,7 +111,6 @@ func mergeMCP(seed, after []byte, dest string) (added, changed, removed []string
 	if err != nil {
 		return
 	}
-	var other []string
 	for k, v := range now {
 		if b, ok := before[k]; k != "mcpServers" && (!ok || !sameJSON(b, v)) {
 			other = append(other, fmt.Sprintf("%q", k))
@@ -115,11 +121,7 @@ func mergeMCP(seed, after []byte, dest string) (added, changed, removed []string
 			other = append(other, fmt.Sprintf("%q", k))
 		}
 	}
-	if len(other) > 0 {
-		sort.Strings(other)
-		err = fmt.Errorf(".claude.json: gentle-ai changed top-level keys other than mcpServers (not merged, to protect user state): %s", strings.Join(other, ", "))
-		return
-	}
+	sort.Strings(other)
 
 	oldS, newS := servers(before), servers(now)
 	for _, k := range sortedKeys(newS) {

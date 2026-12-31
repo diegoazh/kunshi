@@ -7,8 +7,6 @@ import (
 	"runtime"
 	"testing"
 	"time"
-
-	"github.com/diegoazh/kunshi/internal/config"
 )
 
 func withRemove(t *testing.T, retries []time.Duration, rm func(string) error) *[]time.Duration {
@@ -84,18 +82,6 @@ func TestSeedGentleAIHomeFailsWhenItsDirectoryCannotBeCreated(t *testing.T) {
 	}
 	if err := seedGentleAIHome(filepath.Join(file, "gai"), filepath.Join(d, "state.json")); err == nil {
 		t.Error("a directory below a regular file cannot be created")
-	}
-}
-
-func TestSavePendingFailsWhenTheStateDirectoryCannotBeCreated(t *testing.T) {
-	d := t.TempDir()
-	file := filepath.Join(d, "state")
-	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	rc := ruleCtx{env: Env{StateDir: file}, p: config.Profile{Name: "work"}}
-	if err := rc.savePending(pendingRec{Blocks: []string{"b"}}); err == nil {
-		t.Error("a state directory that is a file cannot hold the record")
 	}
 }
 

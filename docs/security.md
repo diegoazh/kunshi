@@ -17,8 +17,9 @@ How to report a vulnerability is in [SECURITY.md](https://github.com/diegoazh/ku
 | Links and junctions | A link with an allowed path below it is not created, replaced or followed unless it is already on disk with the recorded kind and target. A link at the profile root in a manifest is refused. Only the profile root is followed when it is itself a link. |
 | Name comparison | By file identity as well as spelling, so case variants and names the file system treats as the same entry are caught, also on case-sensitive file systems. |
 | Private permissions | State directory, backups and temporary homes created by the tool are 0700/0600 (a protected access list on Windows). An existing state directory is never changed; if other accounts can read it, `sync` prints a `warning:`. |
-| Temporary HOME | Isolation is proven before each run; anything left outside the profile root is classified by an allowlist and unknown paths fail the profile. Cleanup works through directory handles and never follows a directory swapped for a link. |
-| Leak scan | Files a run changed in an extra profile must not contain the temporary home path. A leak fails the profile. |
+| Temporary HOME | Isolation is proven before each run; anything left outside the profile root is classified by an allowlist, and unknown paths are discarded with the temporary home and named. Cleanup works through directory handles and never follows a directory swapped for a link. |
+| Temporary paths | Files a run changed in an extra profile have the temporary home path replaced, atomically and never through a link; what cannot be fixed is named in a notice. |
+| New top-level entries | Added to backups only when gentle-ai lists a file in them, and never while they hold databases, credentials, links, special files or a git repository. A rollback or restore never deletes anything in them. |
 | Linked content | The backup copies the content a link leads to for manual recovery only. It is never restored automatically. |
 | Run lock | One mutating run at a time; the lock file is never opened through a link. |
 | Terminal output | External text (file names, link targets, gentle-ai output) is neutralised before it reaches a terminal. |

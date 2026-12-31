@@ -66,8 +66,8 @@ func TestSyncKeepsBackupWhenAnythingChanged(t *testing.T) {
 	wr(t, x.fix+"/claude.md", rd(t, x.fix+"/claude.md")+"\n<!-- gentle-ai:newthing -->\nnew\n<!-- /gentle-ai:newthing -->\n")
 	rep, _ := x.sync(SyncOptions{Profiles: []string{"personal"}})
 	r := x.result(rep, "personal")
-	if r.Status != StatusNeedsReview || r.BackupID == "" {
-		t.Fatalf("needs_review must keep its backup: %v %q", r.Status, r.BackupID)
+	if r.Status != StatusOK || r.BackupID == "" {
+		t.Fatalf("a changed file keeps the backup: %v %q", r.Status, r.BackupID)
 	}
 	ids, _ := backup.List(x.state, "personal")
 	if len(ids) != 2 {

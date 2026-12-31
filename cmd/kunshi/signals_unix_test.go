@@ -165,7 +165,7 @@ func TestKillNineLeavesALeftoverThatTheNextSyncSweeps(t *testing.T) {
 		t.Errorf("status of an interrupted sync: exit %d\n%s", code, sout.String())
 	}
 
-	sy, yout := h.start(t, false, "sync")
+	sy, yout := h.start(t, false, "sync", "--verbose")
 	if code := wait(t, sy, yout); code != 0 {
 		t.Fatalf("sync exit %d\n%s", code, yout.String())
 	}

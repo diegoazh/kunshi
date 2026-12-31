@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/diegoazh/kunshi/internal/agents"
 	"github.com/diegoazh/kunshi/internal/backup"
 	"github.com/diegoazh/kunshi/internal/fsutil"
 	"github.com/diegoazh/kunshi/internal/link"
@@ -29,48 +30,31 @@ func (x *tt) skillsLink() (shared string) {
 	return shared
 }
 
-func TestLeakWrittenThroughALinkFailsTheProfileAndSaysLinkedContentIsNotRolledBack(t *testing.T) {
+func TestLeakWrittenThroughALinkIsANoticeAndNothingIsWrittenThroughIt(t *testing.T) {
 	x := newT(t)
 	shared := x.skillsLink()
 	x.set("FAKE_LEAKFILE", "skills/leak.md")
-	rep, err := x.sync(SyncOptions{Profiles: []string{"work"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := x.result(rep, "work")
-	if r.Status != StatusFailed || r.Err == nil {
-		t.Fatalf("a leak in linked content must fail the profile:\n%s", joined(r))
-	}
-	msg := r.Err.Error()
+	r := x.run("work")
 	copyDir := filepath.Join(x.state, "backups", "work", r.BackupID, "linked")
-	for _, w := range []string{"leaked", "linked content", filepath.Join(x.workRoot, "skills"), "leak.md", "not rolled back", "never writes through a link", copyDir} {
-		if !strings.Contains(msg, w) {
-			t.Errorf("message lacks %q:\n%s", w, msg)
+	for _, w := range []string{"linked content", filepath.Join(x.workRoot, "skills"), "leak.md", "never writes through a link", copyDir} {
+		if !noticed(r, agents.NoticeTempPath, w) {
+			t.Errorf("notices lack %q: %v", w, r.Notices)
 		}
 	}
-	if !exists(shared + "/skills/leak.md") {
-		t.Error("linked content is never modified by this tool: the leaked file must still be there")
+	if !strings.Contains(rd(t, shared+"/skills/leak.md"), tempPrefix) {
+		t.Error("linked content is never modified by this tool")
 	}
 	if fsutil.LinkKind(x.workRoot+"/skills") == "" {
 		t.Error("the link itself stays")
 	}
 }
 
-func TestLeakInANewTopLevelEntryFailsTheProfileAndNamesIt(t *testing.T) {
+func TestTempPathInANewTopLevelEntryIsReplaced(t *testing.T) {
 	x := newT(t)
 	x.set("FAKE_LEAKFILE", "extra/deep/state.json")
-	rep, _ := x.sync(SyncOptions{Profiles: []string{"work"}})
-	r := x.result(rep, "work")
-	if r.Status != StatusFailed || r.Err == nil {
-		t.Fatalf("a leak in a new top-level entry must fail the profile:\n%s", joined(r))
-	}
-	for _, w := range []string{"leaked", "new top-level", "extra", "state.json", "not part of the backup"} {
-		if !strings.Contains(r.Err.Error(), w) {
-			t.Errorf("message lacks %q:\n%s", w, r.Err)
-		}
-	}
-	if !strings.Contains(rd(t, x.workRoot+"/extra/deep/state.json"), "path=") {
-		t.Error("the new entry is not removed by this tool")
+	x.run("work")
+	if got := rd(t, x.workRoot+"/extra/deep/state.json"); got != "path="+x.home+"/x\n" && got != "path="+filepath.Join(x.home, "x")+"\n" {
+		t.Errorf("got %q", got)
 	}
 }
 
@@ -78,27 +62,12 @@ func TestCleanLinkedContentAndNewEntriesAreScannedAndReported(t *testing.T) {
 	x := newT(t)
 	x.skillsLink()
 	x.set("FAKE_NEWTOP", "notes.txt")
-	rep, _ := x.sync(SyncOptions{Profiles: []string{"work"}})
-	r := x.result(rep, "work")
-	if r.Status == StatusFailed {
-		t.Fatalf("%v\n%s", r.Err, joined(r))
-	}
+	r := x.run("work")
 	out := joined(r)
-	for _, w := range []string{"leak scan: linked content of " + filepath.Join(x.workRoot, "skills") + ": ", "file(s) scanned", "leak scan: new top-level entry notes.txt: 1 file(s) scanned"} {
+	for _, w := range []string{"leak scan: linked content of " + filepath.Join(x.workRoot, "skills") + ": ", "file(s) scanned", "leak scan: ", " changed file(s) checked"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("report lacks %q:\n%s", w, out)
 		}
-	}
-}
-
-func TestScanNoteSaysThatALimitStoppedTheScan(t *testing.T) {
-	got := scanLines("linked content of /r/skills", []string{"/a", "/b"}, "the limit of 20000 files or 256 MiB was reached and 7 file(s) were not scanned")
-	want := "leak scan: linked content of /r/skills: 2 file(s) scanned; INCOMPLETE: the limit of 20000 files or 256 MiB was reached and 7 file(s) were not scanned"
-	if got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-	if got := scanLines("new top-level entry x", nil, ""); got != "leak scan: new top-level entry x: 0 file(s) scanned" {
-		t.Errorf("got %q", got)
 	}
 }
 
@@ -119,10 +88,9 @@ func TestLeakOfTheUnresolvedTempPathIsDetected(t *testing.T) {
 	x.set("FAKE_RAWHOME_FROM", real)
 	x.set("FAKE_RAWHOME_TO", aliased)
 	x.set("FAKE_LEAKFILE", "skills/raw.md")
-	rep, _ := x.sync(SyncOptions{Profiles: []string{"work"}})
-	r := x.result(rep, "work")
-	if r.Status != StatusFailed || r.Err == nil || !strings.Contains(r.Err.Error(), "leaked") || !strings.Contains(r.Err.Error(), "raw.md") {
-		t.Fatalf("the unresolved spelling of the temporary HOME must be a leak needle:\n%s\n%v", joined(r), r.Err)
+	r := x.run("work")
+	if got := rd(t, x.workRoot+"/skills/raw.md"); strings.Contains(got, "kunshi-") {
+		t.Fatalf("the unresolved spelling of the temporary HOME must be replaced too: %q\n%s", got, joined(r))
 	}
 }
 

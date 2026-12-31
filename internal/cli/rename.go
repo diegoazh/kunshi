@@ -71,6 +71,7 @@ func runRename(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 		{res.LastSync, "last sync record"},
 		{res.GentleAIHome, "gentle-ai home"},
 		{res.Upstream, "upstream records"},
+		{res.Remembered, "remembered entries"},
 	} {
 		if h.moved {
 			moved = append(moved, h.what)

@@ -26,7 +26,7 @@ You use gentle-ai and keep **more than one installation of the same agent**, for
 - Gives every non-default ("extra") profile a temporary `HOME` so gentle-ai resolves that profile's root as the agent's config directory, and checks that before it runs.
 - Applies per-profile **post-rules** afterwards: an instruction-file block filter, a root-path rewrite, and, for Claude Code only, an output style, local review rules and an MCP duplicate guard.
 - Backs up the files the run may change, restores the profile from that backup if the run fails, and offers `restore` for putting a backup back by hand.
-- Reports anything it was not told about (new instruction blocks, new text) and ends with exit code 2 until you run `accept`.
+- Keeps whatever it was not told about (new instruction blocks, new text, new files) and lists it at the end of the run as optional things to review.
 
 ## What it does not do
 

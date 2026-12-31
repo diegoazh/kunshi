@@ -31,7 +31,7 @@ func TestRollbackThatIsIncompleteSaysWhatWasRestored(t *testing.T) {
 	}
 	wr(t, x.workRoot+"/CLAUDE.md/inner.txt", "in the way")
 	s := &syncer{env: x.env, cfg: x.cfg}
-	lines, _ := s.rollbackResult(p, pa, m)
+	lines, _, _ := s.rollbackResult(p, pa, m)
 	out := strings.Join(lines, "\n")
 	for _, w := range []string{"RESTORE INCOMPLETE", "CLAUDE.md", "is at", "restored", "removed", "pruned before and around the failures"} {
 		if !strings.Contains(out, w) {
@@ -43,35 +43,6 @@ func TestRollbackThatIsIncompleteSaysWhatWasRestored(t *testing.T) {
 	}
 	if !exists(filepath.Join(x.state, "backups", "work", m.ID, "manifest.json")) {
 		t.Error("the backup stays")
-	}
-}
-
-// Files that cannot be read are reported next to the scan line, not skipped.
-func TestUnreadableFilesInANewEntryAreReportedNotSkipped(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("needs a permission the account would ignore")
-	}
-	x := newT(t)
-	p, _ := findProfile(x.cfg, "work")
-	pa := x.env.pathsOf(p)
-	m, err := backup.Create(x.state, "work", time.Now(), pa.targets(), "v")
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := listTop(pa.root)
-	wr(t, x.workRoot+"/fresh/a.txt", "fine")
-	wr(t, x.workRoot+"/fresh/b.txt", "no access")
-	if err := os.Chmod(x.workRoot+"/fresh/b.txt", 0); err != nil {
-		t.Fatal(err)
-	}
-	s := &syncer{env: x.env, cfg: x.cfg}
-	lines, failures := s.scanBeyondManaged(m, pa, before, []string{"NEEDLE"}, "/tmp/home")
-	if len(failures) != 0 {
-		t.Errorf("nothing leaked: %v", failures)
-	}
-	got := strings.Join(lines, "\n")
-	if !strings.Contains(got, "new top-level entry fresh") || !strings.Contains(got, "1 file(s) could not be read") {
-		t.Errorf("an unreadable file must be reported:\n%s", got)
 	}
 }
 
@@ -100,7 +71,7 @@ func TestIncompleteRollbackKeepsTheNotesOfWhatItDid(t *testing.T) {
 	}
 	wr(t, x.workRoot+"/CLAUDE.md/inner.txt", "in the way")
 	s := &syncer{env: x.env, cfg: x.cfg}
-	lines, _ := s.rollbackResult(p, pa, m)
+	lines, _, _ := s.rollbackResult(p, pa, m)
 	out := strings.Join(lines, "\n")
 	word := "symlink"
 	if runtime.GOOS == "windows" {
@@ -122,7 +93,7 @@ func TestRollbackThatFailsBeforeWritingReportsNoCounts(t *testing.T) {
 	}
 	pa := x.env.pathsOf(p)
 	m := &backup.Manifest{ID: "20261203T190000Z"} // no backup directory exists
-	lines, _ := (&syncer{env: x.env, cfg: x.cfg}).rollbackResult(p, pa, m)
+	lines, _, _ := (&syncer{env: x.env, cfg: x.cfg}).rollbackResult(p, pa, m)
 	out := strings.Join(lines, "\n")
 	if !strings.Contains(out, "RESTORE FAILED") || !strings.Contains(out, "the backup is intact at") {
 		t.Errorf("the failure and where the backup is:\n%s", out)

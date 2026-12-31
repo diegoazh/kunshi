@@ -37,13 +37,15 @@ func TestStatusReportsDrift(t *testing.T) {
 	d := strings.Join(sts[0].Drift, "\n")
 	for _, w := range []string{
 		"CLAUDE.md: block gentle-ai:persona is present but listed in drop_blocks",
-		"CLAUDE.md: block gentle-ai:newthing is in neither keep_blocks nor drop_blocks",
 		"settings.json: outputStyle is not Concise",
 		"mcpServers: engram is duplicated by plugin engram@engram",
 	} {
 		if !strings.Contains(d, w) {
 			t.Errorf("drift lacks %q:\n%s", w, d)
 		}
+	}
+	if strings.Contains(d, "newthing") {
+		t.Error("a block the config does not mention is not drift")
 	}
 	if strings.Contains(d, "context7") {
 		t.Error("only duplicates are drift")

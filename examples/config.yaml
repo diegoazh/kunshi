@@ -17,9 +17,9 @@ profiles:
     default: true
     post_rules:
       claude_md:
-        # Every marker block of CLAUDE.md (top-level or nested) must be listed
-        # in exactly one of keep_blocks / drop_blocks. A block in neither list is
-        # held out of the file and the run ends with needs_review (exit 2).
+        # Marker blocks of CLAUDE.md (top-level or nested) listed in drop_blocks
+        # are removed. Everything else stays; a block in neither list is named
+        # under "To review (optional)".
         keep_blocks:
           - my-rules:core                   # your own block, never touched by gentle-ai
           - gentle-ai:engram-protocol
@@ -46,7 +46,7 @@ profiles:
       #     - heading: Entry rule
       #       upstream_sha256: "<sha256 of the upstream section>"
       #   # Upstream headings deliberately not imported. A heading that is
-      #   # imported, adapted or listed here nowhere ends the run with needs_review.
+      #   # imported, adapted or listed here nowhere is only a notice.
       #   ignored_upstream_sections:
       #     - Safety
       #   # Imported (verbatim) sections must not contain these phrases.

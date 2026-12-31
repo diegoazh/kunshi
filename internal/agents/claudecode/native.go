@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -20,41 +21,77 @@ func snapshotPath(rc agents.RuleCtx) string {
 	return filepath.Join(rc.StateDir, "upstream", rc.Profile.Name, "native-source.md")
 }
 
-// nativeSource returns the upstream block text. A normal sync reads it from
-// the unfiltered CLAUDE.md and stores a snapshot; accept and dry-run may fall
-// back to the snapshot, a sync never does, so it cannot use stale upstream text.
+// nativeSource returns the upstream block text, empty when CLAUDE.md has no
+// such block. A sync reads it from the unfiltered CLAUDE.md and stores a
+// snapshot; accept and dry-run may fall back to the snapshot, a sync never
+// does, so it cannot use stale upstream text.
 func nativeSource(rc agents.RuleCtx, nr *NativeReview) (string, error) {
 	nodes, err := markers.Parse(rc.Instruction)
 	if err != nil {
 		return "", fmt.Errorf("CLAUDE.md markers: %w", err)
 	}
-	if block, ok := markers.Find(nodes, nr.SourceBlock); ok {
-		up := block.Inner()
-		if rc.Write {
-			p := snapshotPath(rc)
-			if err := fsutil.MkdirAllPrivate(filepath.Dir(p)); err != nil {
-				return "", err
-			}
-			if err := fsutil.WriteFileAtomic(p, []byte(up), 0o600); err != nil {
-				return "", err
-			}
+	block, ok := markers.Find(nodes, nr.SourceBlock)
+	if !ok && rc.UseSnapshot {
+		b, err := os.ReadFile(snapshotPath(rc))
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil
 		}
-		return up, nil
+		return string(b), err
 	}
-	if rc.UseSnapshot {
-		if b, err := os.ReadFile(snapshotPath(rc)); err == nil {
-			return string(b), nil
-		} else if !errors.Is(err, fs.ErrNotExist) {
+	up := ""
+	if ok {
+		up = block.Inner()
+	}
+	if rc.Write {
+		p := snapshotPath(rc)
+		if err := fsutil.MkdirAllPrivate(filepath.Dir(p)); err != nil {
+			return "", err
+		}
+		if err := fsutil.WriteFileAtomic(p, []byte(up), 0o600); err != nil {
 			return "", err
 		}
 	}
-	return "", fmt.Errorf("source block %q not found in CLAUDE.md", nr.SourceBlock)
+	return up, nil
 }
 
-// nativeReview regenerates the target from the template and the upstream source block, or keeps the previous file and asks for review.
+// regenerate reads the template and applies it to the block and the modules.
+func regenerate(rc agents.RuleCtx, nr *NativeReview, up string) (tpl string, modules []string, res NativeReviewResult, err error) {
+	b, err := os.ReadFile(nr.Template)
+	if err != nil {
+		return "", nil, res, err
+	}
+	modules = moduleDocs(rc.Profile.Root)
+	res = RegenerateNativeReview(NativeReviewInput{Template: string(b), Upstream: up, Modules: modules, Adapted: nr.AdaptedSections, Forbidden: nr.ForbiddenPhrases})
+	return string(b), modules, res, nil
+}
+
+// unreviewed lists the new headings of the block and of the module files that
+// supplied a heading; other module files are none of this file's business.
+func unreviewed(nr *NativeReview, tpl, up string, modules []string, res NativeReviewResult) []string {
+	docs := []string{up}
+	for _, i := range res.Used {
+		docs = append(docs, modules[i])
+	}
+	var out []string
+	for _, d := range docs {
+		for _, h := range UnreviewedUpstreamHeadings(tpl, d, nr.AdaptedSections, nr.IgnoredUpstreamSections) {
+			if !slices.Contains(out, h) {
+				out = append(out, h)
+			}
+		}
+	}
+	return out
+}
+
+// nativeReview regenerates the target from the template and the upstream
+// documents, or leaves the user's file as it is and says why.
 func (r *rules) nativeReview(rc agents.RuleCtx, nr *NativeReview) (agents.Outcome, error) {
 	var out agents.Outcome
 	say := func(format string, a ...any) { out.Lines = append(out.Lines, fmt.Sprintf(format, a...)) }
+	note := func(kind, subject, format string, a ...any) {
+		out.Notices = append(out.Notices, agents.Notice{Kind: kind, Subject: subject, Text: "native_review: " + fmt.Sprintf(format, a...)})
+	}
+	name := filepath.Base(nr.Target)
 	up, err := nativeSource(rc, nr)
 	if err != nil {
 		if rc.Dry {
@@ -63,35 +100,34 @@ func (r *rules) nativeReview(rc agents.RuleCtx, nr *NativeReview) (agents.Outcom
 		}
 		return out, err
 	}
-	tpl, err := os.ReadFile(nr.Template)
+	tpl, modules, res, err := regenerate(rc, nr, up)
 	if err != nil {
 		return out, fmt.Errorf("template: %w", err)
 	}
-	res := RegenerateNativeReview(NativeReviewInput{Template: string(tpl), Upstream: up, Adapted: nr.AdaptedSections, Forbidden: nr.ForbiddenPhrases})
-	switch res.Status {
-	case StatusFail:
-		return out, errors.New(strings.Join(res.Problems, "; "))
-	case StatusNeedsReview:
-		for _, p := range res.Problems {
-			out.Needs = append(out.Needs, "native_review: "+p)
+	for _, n := range res.Notes {
+		note(agents.NoticeSection, n.Heading, "%s", n.Text)
+		if n.Detail != "" {
+			say("native_review: %s", n.Detail)
 		}
 	}
-	for _, h := range UnreviewedUpstreamHeadings(string(tpl), up, nr.AdaptedSections, nr.IgnoredUpstreamSections) {
-		out.Needs = append(out.Needs, fmt.Sprintf("native_review: upstream heading %q is not imported, adapted or ignored", h))
-	}
-	if len(out.Needs) > 0 {
-		say("native_review: kept previous %s", filepath.Base(nr.Target))
-		return out, nil
+	for _, h := range unreviewed(nr, tpl, up, modules, res) {
+		note(agents.NoticeHeading, h, "upstream heading %q is not imported, adapted or ignored", h)
 	}
 	cur, err := os.ReadFile(nr.Target)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return out, err
 	}
+	if len(res.Problems) > 0 {
+		say("native_review: left %s as it is", name)
+		note(agents.NoticeNativeReview, name, "%s was left as it is: %s", name, strings.Join(res.Problems, "; "))
+		return out, nil
+	}
 	switch target, linked := fsutil.LinkTarget(nr.Target); {
 	case err == nil && string(cur) == res.Output:
 		say("native_review: unchanged")
 	case linked:
-		say("native_review: skipped, %s is a symlink to %s (this tool never replaces a link with a regular file)", filepath.Base(nr.Target), target)
+		say("native_review: skipped, %s is a symlink to %s", name, target)
+		note(agents.NoticeLinked, name, "skipped, %s is a symlink to %s (this tool never replaces a link with a regular file)", name, target)
 	case rc.Write:
 		if err := fsutil.MkdirAllPrivate(filepath.Dir(nr.Target)); err != nil {
 			return out, err
@@ -106,24 +142,29 @@ func (r *rules) nativeReview(rc agents.RuleCtx, nr *NativeReview) (agents.Outcom
 	return out, nil
 }
 
-// nativeDrift compares native-review.md with a regeneration from the stored
-// upstream snapshot, which is all that is left once CLAUDE.md is filtered.
-// nativeDrift compares the target with a regeneration from the last stored upstream snapshot.
+// nativeDrift compares the target with a regeneration from the last stored
+// upstream snapshot, which is all that is left of the block once CLAUDE.md is
+// filtered. A regeneration that is not possible is not drift: the sync says so
+// in a notice and keeps the file.
 func (r *rules) nativeDrift(rc agents.RuleCtx, nr *NativeReview) []string {
-	cur, err := os.ReadFile(nr.Target)
-	if errors.Is(err, fs.ErrNotExist) {
-		return []string{"native_review: target does not exist"}
-	}
+	cur, cerr := os.ReadFile(nr.Target)
+	missing := errors.Is(cerr, fs.ErrNotExist)
 	snap, err := os.ReadFile(snapshotPath(rc))
 	if err != nil {
+		if missing {
+			return []string{"native_review: target does not exist"}
+		}
 		return nil // never synced: nothing to compare with
 	}
-	tpl, err := os.ReadFile(nr.Template)
-	if err != nil {
+	_, _, res, err := regenerate(rc, nr, string(snap))
+	switch {
+	case err != nil:
 		return []string{"native_review: template is unreadable"}
-	}
-	res := RegenerateNativeReview(NativeReviewInput{Template: string(tpl), Upstream: string(snap), Adapted: nr.AdaptedSections, Forbidden: nr.ForbiddenPhrases})
-	if res.Status == StatusOK && res.Output != string(cur) {
+	case len(res.Problems) > 0:
+		return nil
+	case missing:
+		return []string{"native_review: target does not exist"}
+	case res.Output != string(cur):
 		return []string{"native_review: native-review.md differs from regenerating the last upstream snapshot"}
 	}
 	return nil
@@ -193,13 +234,9 @@ func (r *rules) PlanAccept(rc agents.RuleCtx) (agents.AcceptPlan, error) {
 	if err != nil {
 		return nil, fmt.Errorf("native_review: %w", err)
 	}
-	tpl, err := os.ReadFile(nr.Template)
+	tpl, modules, res, err := regenerate(rc, nr, up)
 	if err != nil {
 		return nil, fmt.Errorf("native_review template: %w", err)
-	}
-	res := RegenerateNativeReview(NativeReviewInput{Template: string(tpl), Upstream: up, Adapted: nr.AdaptedSections, Forbidden: nr.ForbiddenPhrases})
-	if res.Status == StatusFail {
-		return nil, fmt.Errorf("native_review cannot be accepted, it needs a template or config fix: %s", strings.Join(res.Problems, "; "))
 	}
 	recorded := map[string]string{}
 	for _, a := range nr.AdaptedSections {
@@ -213,6 +250,6 @@ func (r *rules) PlanAccept(rc agents.RuleCtx) (agents.AcceptPlan, error) {
 		}
 	}
 	sortStrings(plan.order)
-	plan.ignored = UnreviewedUpstreamHeadings(string(tpl), up, nr.AdaptedSections, nr.IgnoredUpstreamSections)
+	plan.ignored = unreviewed(nr, tpl, up, modules, res)
 	return plan, nil
 }

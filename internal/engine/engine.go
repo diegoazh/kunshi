@@ -23,7 +23,6 @@ import (
 	"github.com/diegoazh/kunshi/internal/config"
 	"github.com/diegoazh/kunshi/internal/fsutil"
 	"github.com/diegoazh/kunshi/internal/gaexec"
-	"github.com/diegoazh/kunshi/internal/leak"
 	"github.com/diegoazh/kunshi/internal/reconcile"
 )
 
@@ -68,10 +67,9 @@ func (e Env) now() time.Time {
 type Outcome string
 
 const (
-	StatusOK          Outcome = "ok"
-	StatusNeedsReview Outcome = "needs_review"
-	StatusFailed      Outcome = "failed"
-	StatusDryRun      Outcome = "dry-run"
+	StatusOK     Outcome = "ok"
+	StatusFailed Outcome = "failed"
+	StatusDryRun Outcome = "dry-run"
 	// StatusSkipped is a profile that never started because the run was
 	// interrupted before its turn: no backup, no temporary HOME, no record.
 	StatusSkipped Outcome = "skipped"
@@ -82,12 +80,15 @@ const (
 
 // ProfileResult is the per-profile report. Err is set only for StatusFailed.
 type ProfileResult struct {
-	Name        string
-	Status      Outcome
-	Lines       []string
-	NeedsReview []string
-	Err         error
-	BackupID    string
+	Name     string
+	Status   Outcome
+	Lines    []string
+	Err      error
+	BackupID string
+	// Notices are the optional things to review; Recovery is what a failed run
+	// did to put the profile back, and what it left.
+	Notices  []agents.Notice
+	Recovery []string
 }
 
 // SyncOptions selects what Sync does.
@@ -109,16 +110,30 @@ type paths struct {
 	instr string // the instruction file (CLAUDE.md, AGENTS.md)
 	ap    agents.Profile
 	p     config.Profile
+	// remembered are the recorded entries that qualify for a backup now,
+	// leftOut those that do not and recorded all of them.
+	remembered []backup.Target
+	leftOut    []leftOut
+	recorded   []string
 }
 
 func (e Env) pathsOf(p config.Profile) paths {
-	return paths{root: p.Root, instr: filepath.Join(p.Root, p.Driver.InstructionFile()), ap: p.AgentProfile(e.Home), p: p}
+	in, out := rememberedTargets(e, p.Name, p.Root, p.Driver.RuntimeEntries())
+	return paths{root: p.Root, instr: filepath.Join(p.Root, p.Driver.InstructionFile()), ap: p.AgentProfile(e.Home), p: p,
+		remembered: in, leftOut: out, recorded: rememberedNames(e, p.Name)}
 }
 
-// targets lists what a run may touch: the driver's managed files plus the
-// agent rules' extra targets.
+// targets lists what a run may touch: the driver's managed files, the agent
+// rules' extra targets and the remembered entries they do not already cover.
 func (pa paths) targets() []backup.Target {
-	return append(pa.p.Driver.Targets(pa.ap), pa.p.Rules.Targets()...)
+	t := append(pa.p.Driver.Targets(pa.ap), pa.p.Rules.Targets()...)
+	covered := topNames(pa.root, t)
+	for _, r := range pa.remembered {
+		if !covered[filepath.Base(r.Path)] {
+			t = append(t, r)
+		}
+	}
+	return t
 }
 
 // allowed lists the paths a restore may write besides the profile root.
@@ -126,6 +141,10 @@ func (pa paths) allowed() []string {
 	var a []string
 	for _, t := range pa.targets() {
 		a = append(a, t.Path)
+	}
+	// An older backup may hold an entry that no longer qualifies.
+	for _, name := range pa.recorded {
+		a = append(a, filepath.Join(pa.root, name))
 	}
 	return append(a, pa.p.Rules.Allowed()...)
 }
@@ -214,9 +233,18 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 	res = ProfileResult{Name: p.Name}
 	pa := s.env.pathsOf(p)
 	say := func(format string, a ...any) { res.Lines = append(res.Lines, fmt.Sprintf(format, a...)) }
+	// recover is say for a line that a failed run also shows by default.
+	recovered := func(format string, a ...any) {
+		say(format, a...)
+		res.Recovery = append(res.Recovery, res.Lines[len(res.Lines)-1])
+	}
+	// Warnings are only lines until the end, where they become notices too.
+	defer func() { finishNotices(&res) }()
 	var m *backup.Manifest
 	backupLine := -1
 	warned := false
+	ran := false
+	var topBefore map[string]bool
 	record := func(r ProfileResult) {
 		if err := s.recordLastSync(p.Name, r); err != nil && !warned {
 			warned = true
@@ -230,15 +258,23 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 		res.Status, res.Err = StatusFailed, err
 		restored := false
 		if m != nil {
-			var lines []string
-			lines, restored = s.rollbackResult(p, pa, m)
-			res.Lines = append(res.Lines, lines...)
+			lines, links, ok := s.rollbackResult(p, pa, m)
+			restored = ok
+			for _, l := range append(lines, links...) {
+				recovered("%s", l)
+			}
+		}
+		if ran && !s.dryRun {
+			if left := newTopLevel(topBefore, listTop(pa.root), pa); len(left) > 0 {
+				recovered("new top-level entries of the profile root were left in place, since another program may have created them: %s", strings.Join(left, ", "))
+			}
 		}
 		if !s.dryRun {
+			finishNotices(&res)
 			record(res)
 		}
 		if m != nil {
-			unmarkIfRestored(s.env, p.Name, m.ID, restored, say)
+			unmarkIfRestored(s.env, p.Name, m.ID, restored, recovered)
 		}
 		return res
 	}
@@ -260,7 +296,7 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 	if err := s.preflight(p, pa); err != nil {
 		return fail(err)
 	}
-	topBefore := listTop(pa.root)
+	topBefore = listTop(pa.root)
 	if s.dryRun {
 		say("no backup (dry-run)")
 	} else {
@@ -282,6 +318,9 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 		say("backup %s", m.ID)
 		backupLine = len(res.Lines) - 1
 		record(ProfileResult{Status: StatusRunning, BackupID: m.ID})
+		for _, l := range pa.leftOut {
+			res.Notices = append(res.Notices, agents.Notice{Kind: agents.NoticeNotBackedUp, Subject: l.name, Text: fmt.Sprintf("%s is left out of this backup: %s", l.name, l.why)})
+		}
 	}
 
 	args := []string{"sync", "--agent", p.Agent}
@@ -309,59 +348,58 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 	if ex != nil {
 		watched = snapshotWatched(ex.layout.Watch)
 	}
-	ran, err := runGentleAI(ctx, opts)
+	ran = true
+	out, err := runGentleAI(ctx, opts)
 	if err != nil {
 		// A cancelled run did not fail because of a link: no hint for it.
 		if ctx.Err() == nil {
 			for _, hint := range linkedFileHints(pa) {
-				say("%s", hint)
+				recovered("%s", hint)
 			}
 		}
 		return fail(fmt.Errorf("gentle-ai: %w", err))
 	}
 	say("gentle-ai: %s sync ok", s.version)
-	if ran.Lingering {
+	if out.Lingering {
 		// Not a failure and never stopped by this tool, but anything it still
 		// writes is outside the backup, so the backup is kept below.
 		say("warning: a process started by gentle-ai was still running after it exited and may still write to the profile; this tool did not stop it")
 	}
 
+	note := func(kind, subject, format string, a ...any) {
+		res.Notices = append(res.Notices, agents.Notice{Kind: kind, Subject: subject, Text: fmt.Sprintf(format, a...)})
+	}
 	if !s.dryRun && ex != nil {
 		allow := append(append(p.Driver.Allowlist(s.env.goos()), skipEntries(ex.layout.Skip)...), reconcile.SharedAllowlist(s.env.goos())...)
 		var merge reconcile.MergeFunc
 		if ex.outside != nil {
-			merge = func() (string, error) { return ex.outside.Merge(ex.home) }
+			merge = func() (string, error) {
+				line, notices, err := ex.outside.Merge(ex.home)
+				res.Notices = append(res.Notices, notices...)
+				return line, err
+			}
 		}
 		rr, err := reconcile.Reconcile(ex.home, allow, merge)
 		if err != nil {
 			return fail(fmt.Errorf("reconcile: %w", err))
 		}
 		say("%s", describeReconcile(rr))
+		for _, file := range rr.Unknown {
+			note(agents.NoticeOutsideFile, file, "gentle-ai wrote a file outside the profile that was not kept: %s", file)
+		}
 		for dir, before := range watched {
 			if nl := newNames(before, listTop(dir)); len(nl) > 0 {
-				say("notice: new entries next to the profile root in %s: %s (not backed up)", dir, strings.Join(nl, ", "))
+				say("new entries next to the profile root in %s: %s (not backed up)", dir, strings.Join(nl, ", "))
+				for _, name := range nl {
+					note(agents.NoticeNotBackedUp, name, "new entry next to the profile root in %s is not backed up: %s", dir, name)
+				}
 			}
 		}
-		changed, err := backup.Changed(m)
+		lines, notices, err := s.fixTempPaths(m, pa, ex, newTopLevel(topBefore, listTop(pa.root), pa))
+		res.Lines = append(res.Lines, lines...)
+		res.Notices = append(res.Notices, notices...)
 		if err != nil {
 			return fail(err)
-		}
-		needles := []string{ex.home}
-		if ex.rawHome != ex.home {
-			needles = append(needles, ex.rawHome)
-		}
-		leaks, err := leak.Scan(changed, needles)
-		if err != nil {
-			return fail(err)
-		}
-		if err := leak.Error(leaks, ex.home); err != nil {
-			return fail(err)
-		}
-		say("leak scan: %d changed file(s) clean", len(changed))
-		extra, leaked := s.scanBeyondManaged(m, pa, topBefore, needles, ex.home)
-		res.Lines = append(res.Lines, extra...)
-		if len(leaked) > 0 {
-			return fail(errors.New(strings.Join(leaked, "\n")))
 		}
 	}
 
@@ -371,66 +409,103 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 		preText := string(pre)
 		rc.preText = &preText
 	}
-	lines, needs, err := rc.apply()
+	lines, notices, err := rc.apply()
 	res.Lines = append(res.Lines, lines...)
-	res.NeedsReview = needs
+	res.Notices = append(res.Notices, notices...)
 	if err != nil {
 		return fail(err)
 	}
+	var newTop []string
 	if !s.dryRun {
-		if nl := newTopLevel(topBefore, listTop(pa.root), pa); len(nl) > 0 {
-			say("notice: new top-level path in profile root: %s (not backed up)", strings.Join(nl, ", "))
-		}
-		vlines, err := verify(s.env, m, pa, p)
-		res.Lines = append(res.Lines, vlines...)
+		newTop = newTopLevel(topBefore, listTop(pa.root), pa)
+		vout, err := verify(s.env, m, pa, p)
+		res.Lines = append(res.Lines, vout.Lines...)
+		res.Notices = append(res.Notices, vout.Notices...)
 		if err != nil {
 			return fail(fmt.Errorf("verify: %w", err))
 		}
+		if len(newTop) > 0 {
+			say("new top-level path in profile root: %s", strings.Join(newTop, ", "))
+		}
+		roots := []string{pa.root}
+		if c, err := fsutil.Canonical(pa.root); err == nil {
+			roots = append(roots, c)
+		}
+		if ex != nil {
+			for _, home := range []string{ex.home, ex.rawHome} {
+				roots = append(roots, filepath.Join(home, filepath.FromSlash(p.Driver.ConfigRootRel())))
+			}
+		}
+		listed := attributed(out.Output, roots)
+		res.Notices = append(res.Notices, s.remember(pa, unmanaged(pa, newTop, listed), listed)...)
 	}
 
 	// A run that left every backed-up file byte-identical to its pre-run
 	// bytes (and created nothing) has nothing to restore: drop its backup.
-	// Anything changed, any needs_review and any failure keep it.
-	linkLines := true
-	if !s.dryRun && len(needs) == 0 && m != nil {
+	// Anything changed and any failure keep it.
+	copiesKept := true
+	if !s.dryRun && m != nil {
 		// Linked content counts: gentle-ai may have written through a link.
-		if changed, err := backup.Changed(m); err == nil && len(changed) == 0 && len(m.LinkedChanged()) == 0 && !ran.Lingering && !hasNotice(res.Lines) {
-			links := m.DescribeLinks(s.env.StateDir, false)
+		if changed, err := backup.Changed(m); err == nil && len(changed) == 0 && len(m.LinkedChanged()) == 0 && !out.Lingering && len(newTop) == 0 {
+			link, attention := m.SummarizeLinks(s.env.StateDir, false)
 			if backup.Remove(s.env.StateDir, p.Name, m.ID) == nil {
 				res.Lines[backupLine] = "no changes; backup removed"
 				res.BackupID = ""
-				res.Lines = append(res.Lines, links...)
-				linkLines = false
+				copiesKept = false
+				if link != "" {
+					say("%s", link)
+				}
+				if attention {
+					note(agents.NoticeLinked, "links", "%s", link)
+				}
 			}
 		}
 	}
-	if linkLines && m != nil {
-		res.Lines = append(res.Lines, m.DescribeLinks(s.env.StateDir, true)...)
+	if copiesKept && m != nil {
+		link, attention := m.SummarizeLinks(s.env.StateDir, true)
+		if link != "" {
+			say("%s", link)
+		}
+		if attention {
+			note(agents.NoticeLinked, "links", "%s", link)
+		}
 	}
 
-	switch {
-	case len(needs) > 0:
-		res.Status = StatusNeedsReview
-	case s.dryRun:
+	if s.dryRun {
 		res.Status = StatusDryRun
-	default:
-		res.Status = StatusOK
+		return res
 	}
-	if !s.dryRun {
-		record(res)
-		// The sync reached its end (a backup an unchanged sync removed has
-		// nothing left to mark).
-		if res.BackupID != "" {
-			unmark(res.BackupID)
-		}
-		// Pruning follows the record, so the backup it names is the one this
-		// sync just took. Only a clean result prunes: a failure keeps every
-		// backup, and a needs_review means something is still undecided.
-		if res.Status == StatusOK && p.AutoPrune() {
-			s.autoPrune(p, &res)
-		}
+	res.Status = StatusOK
+	finishNotices(&res)
+	record(res)
+	// The sync reached its end (a backup an unchanged sync removed has
+	// nothing left to mark).
+	if res.BackupID != "" {
+		unmark(res.BackupID)
+	}
+	// Pruning follows the record, so the backup it names is the one this
+	// sync just took. Only a clean result prunes: a failure keeps every
+	// backup.
+	if p.AutoPrune() {
+		s.autoPrune(p, &res)
 	}
 	return res
+}
+
+// finishNotices turns the warning lines into notices, names the profile in
+// every notice and is safe to call again.
+func finishNotices(res *ProfileResult) {
+	for _, l := range res.Lines {
+		if !strings.HasPrefix(l, "warning: ") && !strings.HasPrefix(l, "previous sync of this profile did not finish") {
+			continue
+		}
+		if !slices.ContainsFunc(res.Notices, func(n agents.Notice) bool { return n.Text == l }) {
+			res.Notices = append(res.Notices, agents.Notice{Kind: agents.NoticeWarning, Text: l})
+		}
+	}
+	for i := range res.Notices {
+		res.Notices[i].Profile = res.Name
+	}
 }
 
 // unmarkBackup removes the marker of a backup once the run that took it has
@@ -452,17 +527,6 @@ func unmarkIfRestored(env Env, profile, id string, restored bool, say func(strin
 		return
 	}
 	say("backup %s stays marked as from a run that did not finish: automatic pruning will not delete it", id)
-}
-
-// hasNotice reports whether the run noted a new top-level path in the profile
-// root, which is a change outside the backed-up set.
-func hasNotice(lines []string) bool {
-	for _, l := range lines {
-		if strings.HasPrefix(l, "notice:") {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *syncer) preflight(p config.Profile, pa paths) error {
@@ -523,26 +587,23 @@ func linkedFileHints(pa paths) []string {
 }
 
 // rollbackResult restores the profile from its backup and returns the report
-// lines and whether the restore completed. Links are put back as links when
-// needed; the content they lead to is never restored and the lines say so.
-func (s *syncer) rollbackResult(p config.Profile, pa paths, m *backup.Manifest) ([]string, bool) {
+// lines, the one line about its links and whether the restore completed. Links
+// are put back as links when needed; the content they lead to is never restored
+// and the line says so.
+func (s *syncer) rollbackResult(p config.Profile, pa paths, m *backup.Manifest) (lines, links []string, restored bool) {
 	r, err := restoreBackup(s.env.StateDir, p.Name, m.ID, pa.root, pa.allowed(), true)
+	if l, _ := m.SummarizeLinks(s.env.StateDir, true); l != "" {
+		links = []string{l}
+	}
 	if err != nil {
-		lines := []string{restoreFailureLine(err, filepath.Join(s.env.StateDir, "backups", p.Name, m.ID))}
+		lines = []string{restoreFailureLine(err, filepath.Join(s.env.StateDir, "backups", p.Name, m.ID))}
 		if r.Restored+r.Removed+r.Pruned > 0 {
 			lines = append(lines, fmt.Sprintf("(%d files restored, %d removed, %d created files pruned before and around the failures)", r.Restored, r.Removed, r.Pruned))
 		}
-		// An incomplete restore carries its own notes (links it created, links it
-		// could not put back, and the description of the links); an error that
-		// stopped it before the first write has none yet.
-		var inc *backup.IncompleteError
-		if errors.As(err, &inc) {
-			return append(lines, r.Notes...), false
-		}
-		return append(lines, m.DescribeLinks(s.env.StateDir, true)...), false
+		return append(lines, r.OwnNotes...), links, false
 	}
-	lines := []string{fmt.Sprintf("restored profile from backup %s (%d files restored, %d removed, %d created files pruned)", m.ID, r.Restored, r.Removed, r.Pruned)}
-	return append(lines, r.Notes...), true
+	lines = []string{fmt.Sprintf("restored profile from backup %s (%d files restored, %d removed, %d created files pruned)", m.ID, r.Restored, r.Removed, r.Pruned)}
+	return append(lines, r.OwnNotes...), links, true
 }
 
 // restoreFailureLine is the report line for a rollback that did not complete.
@@ -700,17 +761,23 @@ func newNames(before, after map[string]bool) []string {
 	return out
 }
 
+// topNames are the first path components below root that targets cover.
+func topNames(root string, targets []backup.Target) map[string]bool {
+	out := map[string]bool{}
+	for _, t := range targets {
+		if rel, err := filepath.Rel(root, t.Path); err == nil && !strings.HasPrefix(rel, "..") {
+			out[strings.Split(filepath.ToSlash(rel), "/")[0]] = true
+		}
+	}
+	return out
+}
+
 // newTopLevel lists top-level names created during the run that the backup
 // does not cover and the agent does not declare as its own noise.
 func newTopLevel(before, after map[string]bool, pa paths) []string {
-	covered := map[string]bool{}
+	covered := topNames(pa.root, pa.targets())
 	for _, n := range pa.p.Driver.RootNoise() {
 		covered[n] = true
-	}
-	for _, t := range pa.targets() {
-		if rel, err := filepath.Rel(pa.root, t.Path); err == nil && !strings.HasPrefix(rel, "..") {
-			covered[strings.Split(filepath.ToSlash(rel), "/")[0]] = true
-		}
 	}
 	var out []string
 	for _, n := range newNames(before, after) {
@@ -723,16 +790,16 @@ func newTopLevel(before, after map[string]bool, pa paths) []string {
 
 // LastSync is the record written after a real sync.
 type LastSync struct {
-	Time            time.Time `json:"time"`
-	GentleAIVersion string    `json:"gentle_ai_version"`
-	Status          Outcome   `json:"status"`
-	BackupID        string    `json:"backup_id"`
-	NeedsReview     []string  `json:"needs_review,omitempty"`
-	Error           string    `json:"error,omitempty"` // first lines of the failure, for status
+	Time            time.Time       `json:"time"`
+	GentleAIVersion string          `json:"gentle_ai_version"`
+	Status          Outcome         `json:"status"`
+	BackupID        string          `json:"backup_id"`
+	Error           string          `json:"error,omitempty"` // first lines of the failure, for status
+	Notices         []agents.Notice `json:"notices,omitempty"`
 }
 
 func (s *syncer) recordLastSync(name string, res ProfileResult) error {
-	rec := LastSync{Time: s.env.now().UTC(), GentleAIVersion: s.version, Status: res.Status, BackupID: res.BackupID, NeedsReview: res.NeedsReview, Error: errText(res.Err)}
+	rec := LastSync{Time: s.env.now().UTC(), GentleAIVersion: s.version, Status: res.Status, BackupID: res.BackupID, Error: errText(res.Err), Notices: res.Notices}
 	data, _ := json.MarshalIndent(rec, "", "  ")
 	path := lastSyncPath(s.env, name)
 	if err := fsutil.MkdirAllPrivate(filepath.Dir(path)); err != nil {
@@ -774,22 +841,29 @@ func readLastSync(env Env, name string) *LastSync {
 }
 
 // updateLastSync records the outcome of accept on the profile's last-sync
-// record, so status stops reporting a review that was just resolved. Without
-// an earlier record there is nothing to update.
+// record, so it stops listing what was just accepted. accept reapplies the
+// post-rules only, so the notices about the gentle-ai run are kept. Without an
+// earlier record there is nothing to update.
 func updateLastSync(env Env, name string, res ProfileResult) {
-	path := lastSyncPath(env, name)
-	data, err := os.ReadFile(path)
-	if err != nil {
+	rec := readLastSync(env, name)
+	if rec == nil {
 		return
 	}
-	var rec LastSync
-	if json.Unmarshal(data, &rec) != nil {
-		return
-	}
-	rec.Status, rec.NeedsReview = res.Status, res.NeedsReview
+	rec.Status = res.Status
+	kept := slices.DeleteFunc(rec.Notices, func(n agents.Notice) bool { return rulesNotice(n.Kind) })
+	rec.Notices = append(kept, res.Notices...)
 	if out, err := json.MarshalIndent(rec, "", "  "); err == nil {
-		_ = fsutil.WriteFileAtomic(path, out, 0o600)
+		_ = fsutil.WriteFileAtomic(lastSyncPath(env, name), out, 0o600)
 	}
+}
+
+// rulesNotice reports whether the post-rules produce notices of this kind.
+func rulesNotice(kind string) bool {
+	switch kind {
+	case agents.NoticeBlock, agents.NoticeText, agents.NoticeMissingBlock, agents.NoticeNativeReview, agents.NoticeSection, agents.NoticeHeading:
+		return true
+	}
+	return false
 }
 
 // errText is the first lines of err, bounded, for the last-sync record.

@@ -135,17 +135,17 @@ func TestVerifyChecksJSONAndReportsGuardedKeysThatChanged(t *testing.T) {
 	}
 	rc := x.ctx("")
 	rc.Manifest = m
-	if lines, err := x.rules.Verify(rc); err != nil || len(lines) != 0 {
-		t.Fatalf("unchanged: %v %v", lines, err)
+	if out, err := x.rules.Verify(rc); err != nil || len(out.Lines)+len(out.Notices) != 0 {
+		t.Fatalf("unchanged: %v %v", out, err)
 	}
 	x.write(x.settings, `{"enabledPlugins":{},"hooks":{"a":1},"permissions":{"allow":["x"]},"outputStyle":"X"}`)
-	lines, err := x.rules.Verify(rc)
-	if err != nil || len(lines) != 1 || !strings.Contains(lines[0], "settings.json enabledPlugins changed by gentle-ai") {
-		t.Errorf("lines=%v err=%v", lines, err)
+	out, err := x.rules.Verify(rc)
+	if err != nil || len(out.Notices) != 1 || !strings.Contains(out.Notices[0].Text, "settings.json enabledPlugins was changed by gentle-ai") {
+		t.Errorf("notices=%v err=%v", out.Notices, err)
 	}
 	rc.Manifest = nil
-	if lines, err := x.rules.Verify(rc); err != nil || len(lines) != 0 {
-		t.Errorf("no manifest: %v %v", lines, err)
+	if out, err := x.rules.Verify(rc); err != nil || len(out.Lines)+len(out.Notices) != 0 {
+		t.Errorf("no manifest: %v %v", out, err)
 	}
 	x.write(x.claudeJSON, "[]")
 	if _, err := x.rules.Verify(rc); err == nil || !strings.Contains(err.Error(), ".claude.json") {
@@ -183,16 +183,13 @@ func TestBeforeRegeneratesNativeReviewFromTheUnfilteredInstructionFile(t *testin
 	}
 }
 
-func TestBeforeNeedsReviewWhenUpstreamChangesAndKeepsThePreviousFile(t *testing.T) {
+func TestBeforeNewUpstreamHeadingIsANoticeAndStillRegenerates(t *testing.T) {
 	x := newRfx(t, "")
 	x.write(x.target, "previous\n")
 	changed := strings.Replace(mustRead(t, "testdata/CLAUDE.unfiltered.md"), "### Safety\n", "### Brand New Section\n\ntext\n\n### Safety\n", 1)
 	out, err := x.rules.Before(x.ctx(changed))
-	if err != nil || len(out.Needs) != 1 || !strings.Contains(out.Needs[0], `upstream heading "Brand New Section"`) || x.read(x.target) != "previous\n" {
+	if err != nil || len(out.Notices) != 1 || out.Notices[0].Subject != "Brand New Section" || x.read(x.target) == "previous\n" {
 		t.Fatalf("out=%v err=%v", out, err)
-	}
-	if !strings.Contains(strings.Join(out.Lines, "\n"), "native_review: kept previous native-review.md") {
-		t.Errorf("lines=%v", out.Lines)
 	}
 }
 
@@ -219,19 +216,41 @@ func TestBeforeFailsWhenTheDirectoryOfTheNativeReviewCannotBeCreated(t *testing.
 	}
 }
 
-func TestBeforeErrors(t *testing.T) {
+func TestBeforeKeepsTheTargetWhenItCannotRegenerate(t *testing.T) {
 	x := newRfx(t, "")
 	unf := mustRead(t, "testdata/CLAUDE.unfiltered.md")
 	if _, err := x.rules.Before(x.ctx("<!-- unbalanced -->\n")); err == nil || !strings.Contains(err.Error(), "native_review") {
 		t.Errorf("bad markers: %v", err)
 	}
-	if _, err := x.rules.Before(x.ctx("nothing here\n")); err == nil || !strings.Contains(err.Error(), `source block "gentle-ai:orchestrator" not found`) {
-		t.Errorf("no source block: %v", err)
+	x.write(x.target, "mine\n")
+	kept := func(name string, rc agents.RuleCtx, want string) {
+		t.Helper()
+		out, err := x.rules.Before(rc)
+		var text []string
+		for _, n := range out.Notices {
+			text = append(text, n.Text)
+		}
+		if err != nil || !strings.Contains(strings.Join(text, "\n"), want) || x.read(x.target) != "mine\n" {
+			t.Errorf("%s: %v %v", name, out, err)
+		}
 	}
-	dry := x.ctx("nothing here\n")
-	dry.Write, dry.Dry = false, true
-	if out, err := x.rules.Before(dry); err != nil || !strings.Contains(strings.Join(out.Lines, "\n"), "cannot check") {
-		t.Errorf("dry-run without a source: %v %v", out, err)
+	kept("no source block", x.ctx("nothing here\n"), "was left as it is")
+	x.write(x.tmpl, "# T\n\n<!-- upstream:Nope -->\n")
+	kept("heading gone", x.ctx(unf), "Nope")
+	x.write(x.tmpl, mustRead(t, "testdata/native-review.template.md"))
+	x.rules.NativeReview.ForbiddenPhrases = []string{"Pick lenses"}
+	x.write(x.tmpl, "<!-- upstream:Lens selection -->\n")
+	kept("forbidden phrase", x.ctx(unf), "forbidden phrase")
+	x.rules.NativeReview.ForbiddenPhrases = nil
+	x.write(x.tmpl, mustRead(t, "testdata/native-review.template.md"))
+	// accept and dry-run fall back to the stored block; a sync stores an empty one.
+	if _, err := x.rules.Before(x.ctx(unf)); err != nil {
+		t.Fatal(err)
+	}
+	snap := x.ctx("nothing here\n")
+	snap.UseSnapshot = true
+	if out, err := x.rules.Before(snap); err != nil || !strings.Contains(strings.Join(out.Lines, "\n"), "native_review: unchanged") {
+		t.Errorf("the snapshot is a fallback when asked to use it: %v %v", out, err)
 	}
 	if err := os.Remove(x.tmpl); err != nil {
 		t.Fatal(err)
@@ -239,18 +258,10 @@ func TestBeforeErrors(t *testing.T) {
 	if _, err := x.rules.Before(x.ctx(unf)); err == nil || !strings.Contains(err.Error(), "template") {
 		t.Errorf("no template: %v", err)
 	}
-	x.write(x.tmpl, "# T\n\n<!-- upstream:Nope -->\n")
-	if _, err := x.rules.Before(x.ctx(unf)); err == nil || !strings.Contains(err.Error(), "Nope") {
-		t.Errorf("placeholder without upstream heading fails: %v", err)
-	}
-	snapDry := x.ctx("nothing here\n")
-	snapDry.Write, snapDry.UseSnapshot = true, true
-	x.write(x.tmpl, mustRead(t, "testdata/native-review.template.md"))
-	if _, err := x.rules.Before(x.ctx(unf)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := x.rules.Before(snapDry); err != nil {
-		t.Errorf("the snapshot is a fallback when asked to use it: %v", err)
+	dry := x.ctx("<!-- unbalanced -->\n")
+	dry.Write, dry.Dry = false, true
+	if out, err := x.rules.Before(dry); err != nil || !strings.Contains(strings.Join(out.Lines, "\n"), "cannot check") {
+		t.Errorf("dry-run without a source: %v %v", out, err)
 	}
 }
 
@@ -309,8 +320,8 @@ func TestPlanAcceptRecordsNewHeadingsAndChangedHashesAndAppliesThem(t *testing.T
 func TestPlanAcceptErrorsAndApplyErrors(t *testing.T) {
 	x := newRfx(t, "")
 	unf := mustRead(t, "testdata/CLAUDE.unfiltered.md")
-	if _, err := x.rules.PlanAccept(x.ctx("nothing\n")); err == nil || !strings.Contains(err.Error(), "native_review") {
-		t.Errorf("no source: %v", err)
+	if _, err := x.rules.PlanAccept(x.ctx("<!-- unbalanced -->\n")); err == nil || !strings.Contains(err.Error(), "native_review") {
+		t.Errorf("bad source: %v", err)
 	}
 	if err := os.Remove(x.tmpl); err != nil {
 		t.Fatal(err)
@@ -319,8 +330,8 @@ func TestPlanAcceptErrorsAndApplyErrors(t *testing.T) {
 		t.Errorf("no template: %v", err)
 	}
 	x.write(x.tmpl, "# T\n\n<!-- upstream:Nope -->\n")
-	if _, err := x.rules.PlanAccept(x.ctx(unf)); err == nil || !strings.Contains(err.Error(), "cannot be accepted") {
-		t.Errorf("template fails: %v", err)
+	if plan, err := x.rules.PlanAccept(x.ctx(unf)); err != nil || plan == nil {
+		t.Errorf("a template that does not fit still records what it can: %v", err)
 	}
 	// Apply against configs that lack what the plan edits.
 	p := &acceptPlan{ignored: []string{"x"}}

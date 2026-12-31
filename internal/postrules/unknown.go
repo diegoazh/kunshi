@@ -9,8 +9,8 @@ import (
 
 // UnknownBlocks lists every marker block, at any depth, whose name is in
 // neither keep nor drop: gentle-ai content nobody has decided about. Names
-// are returned once each, in document order. FilterInstructionFile would drop such
-// blocks silently, so callers must stop on a non-empty result.
+// are returned once each, in document order. FilterInstructionFile keeps such
+// blocks, so callers name them for review.
 func UnknownBlocks(input string, keep, drop []string) ([]string, error) {
 	nodes, err := markers.Parse(input)
 	if err != nil {

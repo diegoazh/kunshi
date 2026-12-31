@@ -69,6 +69,11 @@ func (driver) Targets(p agents.Profile) []backup.Target {
 
 func (driver) Allowlist(string) []reconcile.AllowEntry { return nil }
 
+// RuntimeEntries are the folders and files Codex keeps its own state in.
+func (driver) RuntimeEntries() []string {
+	return []string{"auth.json", "sessions", "archived_sessions", "history.jsonl", "log", "logs", "cache", "tmp", "memories", "shell_snapshots", "models_cache.json", "version.json"}
+}
+
 // ParseRules accepts no agent-specific post-rules.
 func (driver) ParseRules(in agents.RulesInput) (agents.Rules, error) {
 	if err := agents.RejectUnknown(ID, in); err != nil {

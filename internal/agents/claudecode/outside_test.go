@@ -76,7 +76,7 @@ func TestMergeAppliesOnlyMCPServersAndKeepsTheRestByteForByte(t *testing.T) {
 	// gentle-ai reformatted the file: one server changed, one added, one removed.
 	f.put(t, filepath.Join(f.tmpHome, ".claude.json"),
 		`{"mcpServers":{"same":{"command":"s"},"keep":{"command":"k2"},"context7":{"command":"npx","args":["-y"]}},"oauth":{"token":"SECRET-TOKEN"},"userID":"SECRET-ID"}`)
-	desc, err := o.Merge(f.tmpHome)
+	desc, _, err := o.Merge(f.tmpHome)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,14 +95,14 @@ func TestMergeAppliesOnlyMCPServersAndKeepsTheRestByteForByte(t *testing.T) {
 func TestMergeUnchangedAndMissingTempFile(t *testing.T) {
 	f := newOfx(t)
 	o := &outside{dest: f.dest}
-	if desc, err := o.Merge(f.tmpHome); err != nil || desc != "mcpServers unchanged" {
+	if desc, _, err := o.Merge(f.tmpHome); err != nil || desc != "mcpServers unchanged" {
 		t.Errorf("no temp file: %q %v", desc, err)
 	}
 	f.put(t, f.dest, seedJSON)
 	if err := o.Seed(f.tmpHome); err != nil {
 		t.Fatal(err)
 	}
-	if desc, err := o.Merge(f.tmpHome); err != nil || desc != "mcpServers unchanged" {
+	if desc, _, err := o.Merge(f.tmpHome); err != nil || desc != "mcpServers unchanged" {
 		t.Errorf("identical copy: %q %v", desc, err)
 	}
 	if err := os.Remove(filepath.Join(f.tmpHome, ".claude.json")); err != nil {
@@ -111,7 +111,7 @@ func TestMergeUnchangedAndMissingTempFile(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(f.tmpHome, ".claude.json"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := o.Merge(f.tmpHome); err == nil {
+	if _, _, err := o.Merge(f.tmpHome); err == nil {
 		t.Error("a directory where the state file should be is an error")
 	}
 }
@@ -120,7 +120,7 @@ func TestMergeCreatesMissingDestinationAndMCPServersKey(t *testing.T) {
 	f := newOfx(t)
 	o := &outside{dest: f.dest}
 	f.put(t, filepath.Join(f.tmpHome, ".claude.json"), `{"mcpServers":{"a":{"command":"x"}}}`)
-	if desc, err := o.Merge(f.tmpHome); err != nil || desc != "merged mcpServers (added a)" {
+	if desc, _, err := o.Merge(f.tmpHome); err != nil || desc != "merged mcpServers (added a)" {
 		t.Fatalf("%q %v", desc, err)
 	}
 	if !strings.Contains(f.get(t, f.dest), `"a"`) {
@@ -128,7 +128,7 @@ func TestMergeCreatesMissingDestinationAndMCPServersKey(t *testing.T) {
 	}
 	// A destination without mcpServers gets the key.
 	f.put(t, f.dest, `{"userID": "U"}`)
-	if _, err := o.Merge(f.tmpHome); err != nil {
+	if _, _, err := o.Merge(f.tmpHome); err != nil {
 		t.Fatal(err)
 	}
 	if out := f.get(t, f.dest); !strings.Contains(out, `"U"`) || !strings.Contains(out, `"a"`) {
@@ -136,7 +136,7 @@ func TestMergeCreatesMissingDestinationAndMCPServersKey(t *testing.T) {
 	}
 }
 
-func TestMergeRefusesToTouchOtherTopLevelKeysAndNeverPrintsValues(t *testing.T) {
+func TestMergeNeverMergesOtherTopLevelKeysNorPrintsValues(t *testing.T) {
 	f := newOfx(t)
 	f.put(t, f.dest, seedJSON)
 	o := &outside{dest: f.dest}
@@ -144,12 +144,12 @@ func TestMergeRefusesToTouchOtherTopLevelKeysAndNeverPrintsValues(t *testing.T) 
 		t.Fatal(err)
 	}
 	f.put(t, filepath.Join(f.tmpHome, ".claude.json"), `{"userID":"CHANGED-SECRET","extra":1,"mcpServers":{}}`)
-	_, err := o.Merge(f.tmpHome)
-	if err == nil || !strings.Contains(err.Error(), `"extra", "oauth", "userID"`) || strings.Contains(err.Error(), "SECRET") {
-		t.Fatalf("err=%v", err)
+	_, notices, err := o.Merge(f.tmpHome)
+	if err != nil || len(notices) != 1 || !strings.Contains(notices[0].Text, `"extra", "oauth", "userID"`) || strings.Contains(notices[0].Text, "SECRET") {
+		t.Fatalf("notices=%v err=%v", notices, err)
 	}
-	if f.get(t, f.dest) != seedJSON {
-		t.Error("nothing may be written when the merge is refused")
+	if got := f.get(t, f.dest); strings.Contains(got, "CHANGED") || strings.Contains(got, "extra") {
+		t.Errorf("only mcpServers may be written: %s", got)
 	}
 }
 
@@ -158,26 +158,26 @@ func TestMergeErrors(t *testing.T) {
 	f.put(t, f.dest, seedJSON)
 	o := &outside{dest: f.dest}
 	f.put(t, filepath.Join(f.tmpHome, ".claude.json"), `not json`)
-	if _, err := o.Merge(f.tmpHome); err == nil || !strings.Contains(err.Error(), "not a valid JSON object") {
+	if _, _, err := o.Merge(f.tmpHome); err == nil || !strings.Contains(err.Error(), "not a valid JSON object") {
 		t.Errorf("invalid temp json: %v", err)
 	}
 	o = &outside{dest: f.dest, seed: []byte("not json")}
 	f.put(t, filepath.Join(f.tmpHome, ".claude.json"), `{}`)
-	if _, err := o.Merge(f.tmpHome); err == nil {
+	if _, _, err := o.Merge(f.tmpHome); err == nil {
 		t.Error("invalid seed")
 	}
 	f.put(t, f.dest, `{"mcpServers": []}`)
 	o = &outside{dest: f.dest}
 	f.put(t, filepath.Join(f.tmpHome, ".claude.json"), `{"mcpServers":{"a":{}}}`)
-	if _, err := o.Merge(f.tmpHome); err == nil || !strings.Contains(err.Error(), "mcpServers is not an object") {
+	if _, _, err := o.Merge(f.tmpHome); err == nil || !strings.Contains(err.Error(), "mcpServers is not an object") {
 		t.Errorf("array mcpServers: %v", err)
 	}
 	f.put(t, f.dest, `garbage`)
-	if _, err := o.Merge(f.tmpHome); err == nil {
+	if _, _, err := o.Merge(f.tmpHome); err == nil {
 		t.Error("garbage destination")
 	}
 	d := &outside{dest: f.tmpHome} // a directory: reading it fails
-	if _, err := d.Merge(f.tmpHome); err == nil {
+	if _, _, err := d.Merge(f.tmpHome); err == nil {
 		t.Error("unreadable destination")
 	}
 }

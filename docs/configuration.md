@@ -47,13 +47,13 @@ profiles:
       keep: 10
 ```
 
-Auto-pruning is on by default. The backup of the profile's last sync is always kept, and nothing is pruned after a failed or `needs_review` sync. `kunshi init`, `profile add` and `profile discover` write this block for every profile they create, and `sync` and `backup prune` add it to profiles that lack it (existing values are never rewritten). See [Backups and restore](/backups-and-restore#pruning-old-backups).
+Auto-pruning is on by default. The backup of the profile's last sync is always kept, and nothing is pruned after a failed sync. `kunshi init`, `profile add` and `profile discover` write this block for every profile they create, and `sync` and `backup prune` add it to profiles that lack it (existing values are never rewritten). See [Backups and restore](/backups-and-restore#pruning-old-backups).
 
 ## Post-rules
 
 | Key | Applies to | Meaning |
 | --- | --- | --- |
-| `post_rules.instruction_file` | all agents | `keep_blocks`, `drop_blocks`, optional `first_block` (default: the first `keep_blocks` entry) and `accepted_text`. Every marker block of the instruction file (`CLAUDE.md` or `AGENTS.md`) must be in exactly one list. `claude_md` is an alias for Claude Code profiles. |
+| `post_rules.instruction_file` | all agents | `keep_blocks`, `drop_blocks`, optional `first_block` (default: the first `keep_blocks` entry) and `accepted_text`. Blocks of the instruction file (`CLAUDE.md` or `AGENTS.md`) in `drop_blocks` are removed; all others stay, and a block in neither list is named in a notice. A block cannot be in both lists. `claude_md` is an alias for Claude Code profiles. |
 | `post_rules.rewrite_config_root_paths` | extra profiles, all agents; on by default | Inside `gentle-ai:*` blocks, the agent's default config path (`~/.claude/`, `~/.codex/`, ...) becomes the profile root. |
 | `post_rules.output_style` | Claude Code only | Value written to `outputStyle` in `settings.json`. |
 | `post_rules.native_review` | Claude Code only | Regenerate a local review-rules file from the upstream orchestrator block with a template. |
@@ -61,16 +61,22 @@ Auto-pruning is on by default. The backup of the profile's last sync is always k
 
 Setting a Claude-only key on another agent is a validation error.
 
-## Nothing is dropped silently
+## What the rules do not mention
 
-Content the rules have not been told about is held out and reported, and the run ends with exit code 2 until you decide:
+A sync only removes what you asked it to remove. Anything else stays, and is listed after the run under `To review (optional)`:
 
-- **Instruction file.** A marker block in neither `keep_blocks` nor `drop_blocks` is held out of the file for that run (it stays in the backup). The file is still rewritten with the known lists, so your own blocks are never lost. New unmarked text that was not in the pre-sync file is held out the same way; text that was already there stays.
-- **native_review.** Every heading of the upstream `source_block` must be imported by the template, listed in `adapted_sections`, or listed in `ignored_upstream_sections`. An unlisted heading, or an adapted section whose upstream text changed, keeps the previous review-rules file.
+- **Instruction file.** A marker block in neither `keep_blocks` nor `drop_blocks`, and new text outside any block, stay in the file. A profile without an `instruction_file` rule gets no such notices.
+- **native_review.** Each heading the template imports is looked for in the `source_block` first, then in the Markdown files under `<root>/gentle-ai/`. When all are found and no forbidden phrase appears, the file is regenerated; otherwise your existing file is left exactly as it is and the notice says why. A change in the upstream text of an adapted section, or a new upstream heading, is a notice only.
 
-Read the report, then run `kunshi accept --profile NAME`. See [Commands](/commands#accept).
+None of this fails a sync. `kunshi accept --profile NAME` records your decision so the notice stops; see [Commands](/commands#accept).
 
-To **keep** an undecided block instead of dropping it, add it to `keep_blocks` by hand and sync again.
+## New top-level entries
+
+When a run creates a new file or folder at the top of a profile root, it is named in a notice. A file or folder there that the backups do not cover yet, new or not, is added to them only when gentle-ai itself lists a file in it among those it changed (the `  - <path>` lines under `Sync actions executed: N files changed`). It is then remembered in the state directory and backed up from the next sync on. An entry gentle-ai does not list, or output in another form, means the entry is named and left alone: never backed up, never deleted.
+
+A remembered entry is checked again at every sync, with everything in it. It is left out of that backup, with a notice, while it holds any of these: a database or its side files (`.db`, `.sqlite`, `-wal`, `-shm`, `-journal`); credentials or secrets (`.env`, key and certificate files, `.netrc`, `.npmrc`, `.jks`, `id_*` private keys, or a name with a word such as `credentials`, `secret`, `token`, `auth`, `password` or `key`); a link or special file; a `.git`; more than 500 files or 10 MiB; or something that cannot be read. Folders the agent keeps its own state in (for Claude Code, for example `projects`, `sessions`, `plugins`, `cache`, `logs`) are never taken.
+
+A rollback or restore only puts back the files the backup holds of a remembered entry. It never deletes anything there: newer files stay and are named. No restore writes or removes anything through a folder that became a link after the backup; those files are named as not restored.
 
 ## Where state is stored
 

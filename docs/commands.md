@@ -9,7 +9,7 @@ kunshi profile add NAME --root PATH [--agent AGENT] [--default] [--config PATH]
 kunshi profile list [--config PATH]
 kunshi profile remove NAME [--config PATH]
 kunshi profile rename OLD NEW [--config PATH]
-kunshi sync [--profile NAME ...] [--dry-run] [--config PATH]
+kunshi sync [--profile NAME ...] [--dry-run] [--verbose] [--config PATH]
 kunshi status [--profile NAME ...] [--config PATH]
 kunshi restore --profile NAME --backup ID [--config PATH]
 kunshi backup prune [--profile NAME ...] [--keep N] [--dry-run] [--yes] [--config PATH]
@@ -28,9 +28,9 @@ A config with no profiles is valid, but `sync` and `status` refuse it with "no p
 
 | Code | Meaning |
 | --- | --- |
-| 0 | ok |
+| 0 | ok, with or without things to review |
 | 1 | error: a profile failed (it was restored from its backup), bad usage or bad config |
-| 2 | needs_review: `sync` or `accept` found something undecided; `status` found drift, or the last sync of a profile failed or never finished. A failure in any profile wins over 2. |
+| 2 | `status` only: it found drift, or the last sync of a profile failed or never finished |
 
 ## init
 
@@ -130,9 +130,21 @@ Runs `gentle-ai sync --agent <agent>` for each profile (default profile first, t
 
 **`--dry-run`** passes gentle-ai's `--dry-run`, takes no backup, writes no state and no profile file, and reports what the post-rules would do on the current files. It does not promise that nothing on the machine is written: gentle-ai runs its own probes even in a dry run (for example `opencode --version`), and for a default profile they run with your real `HOME`.
 
-A sync that changes nothing says `instruction_file: unchanged` and deletes its own backup. Any change, `needs_review` or failure keeps it.
+A sync prints one line per profile with its result, the error of a failed one (what failed, whether the profile was restored and the backup ID), and then, only when there is something to look at, a `To review (optional):` list per profile. Notices of one kind share a line, which names up to three items and otherwise gives their number; sections you adapted are always named, first, and so are new entries, saying which are in the backups and which are not. `--verbose` and the last-sync record list every one:
 
-After a profile ends `ok`, the sync prunes that profile's old backups when its `backups.auto_prune` is on (the default): it keeps the newest `backups.keep` (10 by default) and always the backup of the last sync, and reports `removed 3 old backups (keeps 10)`. A profile that ends failed, rolled back or `needs_review` is never pruned. A sync that finds profiles without a `backups` block adds it with the defaults before it runs anything and prints one line (`added backups settings to profiles personal, work (auto_prune: true, keep: 10); edit <config path> to change them`); with `--dry-run` it writes nothing and says `would add backups settings to ...`.
+```text
+kunshi sync with gentle-ai 5.4.0
+main: ok
+work: ok (no changes)
+
+To review (optional):
+  work:
+    - instruction_file: block "gentle-ai:agent-routing" is in neither keep_blocks nor drop_blocks; it is kept in CLAUDE.md
+```
+
+**`--verbose`** adds every step of each profile; `--dry-run` implies it. A sync that changes nothing deletes its own backup. Any change or failure keeps it.
+
+After a profile ends `ok`, the sync prunes that profile's old backups when its `backups.auto_prune` is on (the default): it keeps the newest `backups.keep` (10 by default) and always the backup of the last sync, and reports `removed 3 old backups (keeps 10)`. A profile that ends failed or rolled back is never pruned. A sync that finds profiles without a `backups` block adds it with the defaults before it runs anything and prints one line (`added backups settings to profiles personal, work (auto_prune: true, keep: 10); edit <config path> to change them`); with `--dry-run` it writes nothing and says `would add backups settings to ...`.
 
 `sync` (not `--dry-run`) takes a lock: a second concurrent run fails at once and names the holder's pid. Ctrl+C and SIGTERM (and SIGHUP on Unix unless it was ignored when the process started) cancel the run, roll back the running profile, remove its temporary home and exit 1; profiles that had not started are reported as skipped.
 
@@ -142,7 +154,7 @@ Per profile: the last sync (time, status, gentle-ai version, backup id or "no ba
 
 When a backup was taken by a run that did not finish (it was killed, or its rollback failed), `status` adds a line for it: `backup 20261218T101500Z is from a run that did not finish; restore it with kunshi restore --profile NAME --backup 20261218T101500Z if the profile looks wrong`. That line is a note, not drift, and does not change the exit code: a last sync that failed or never finished already gives exit 2, and a later sync that ended well leaves the profile in a known state. See [Backups of a run that did not finish](/backups-and-restore#backups-of-a-run-that-did-not-finish).
 
-A last sync that failed or never finished is reported as drift (exit 2). The record cannot tell a sync running right now from one that was interrupted, so check for a running process before restoring. Items a sync held out of the instruction file are reported from the pending record until `accept` resolves them.
+A last sync that failed or never finished is reported as drift (exit 2). The record cannot tell a sync running right now from one that was interrupted, so check for a running process before restoring. Notices of the last sync are shown as `to review (optional)` and do not change the exit code.
 
 ## restore
 
@@ -170,9 +182,9 @@ Backup folders whose name is not a configured profile are listed as "not in the 
 kunshi accept --profile NAME
 ```
 
-The review step after a run ended `needs_review`. It records in your config what you reviewed: held-out text lines go to `accepted_text`, undecided blocks are added to `drop_blocks` (unless you already moved them to `keep_blocks`), undecided review headings go to `ignored_upstream_sections`, and adapted sections get their new upstream hash. Comments and key order in the config are kept. It then reapplies the post-rules from a fresh backup.
+Optional: it records in your config what you reviewed, so the notices stop: new text lines go to `accepted_text`, blocks in neither list are added to `keep_blocks` (they stay in the file, as they already do), upstream headings that are not imported or adapted go to `ignored_upstream_sections`, and adapted sections get their new upstream hash. It does not stop the notice about a `keep_blocks` entry that is not found: remove the entry from `keep_blocks` yourself if the block is gone for good. Comments and key order in the config are kept. It then reapplies the post-rules from a fresh backup.
 
-A missing template placeholder heading or a forbidden phrase in an imported section is a failure (exit 1) that `accept` cannot fix: change the template.
+A heading the template imports that is missing upstream, or a forbidden phrase in an imported section, leaves your review-rules file as it is; `accept` cannot fix that, change the template.
 
 ## Terminal output
 

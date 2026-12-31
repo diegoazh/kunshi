@@ -35,9 +35,11 @@ const (
 	pieceLastSync = "last-sync"
 	pieceHome     = "gentle-ai-home"
 	pieceUpstream = "upstream"
+	// pieceRemembered holds the new top-level entries that are backed up.
+	pieceRemembered = "remembered"
 )
 
-var renamePieces = []string{pieceBackups, pieceLastSync, pieceHome, pieceUpstream}
+var renamePieces = []string{pieceBackups, pieceLastSync, pieceHome, pieceUpstream, pieceRemembered}
 
 const pendingRenameFile = "pending-rename.json"
 
@@ -46,8 +48,8 @@ type RenameResult struct {
 	Backups []string // backups that are now the new name's
 	// Unreadable are the folders among the backups whose manifest is corrupt or
 	// names something else: they moved along and were not altered.
-	Unreadable                       []string
-	LastSync, GentleAIHome, Upstream bool
+	Unreadable                                   []string
+	LastSync, GentleAIHome, Upstream, Remembered bool
 }
 
 // pendingRename is the record of an unfinished rename. It is data on disk, so
@@ -198,6 +200,7 @@ func RenameProfile(env Env, cfgPath, from, to string) (RenameResult, error) {
 	res.LastSync = slices.Contains(rec.Pieces, pieceLastSync)
 	res.GentleAIHome = slices.Contains(rec.Pieces, pieceHome)
 	res.Upstream = slices.Contains(rec.Pieces, pieceUpstream)
+	res.Remembered = slices.Contains(rec.Pieces, pieceRemembered)
 	// Only for the report: the rename is complete.
 	ents, _ := os.ReadDir(piecePath(env, pieceBackups, rec.New))
 	for _, e := range ents {

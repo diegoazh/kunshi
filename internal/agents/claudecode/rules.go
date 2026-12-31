@@ -45,6 +45,10 @@ func (r *rules) Before(rc agents.RuleCtx) (agents.Outcome, error) {
 func (r *rules) After(rc agents.RuleCtx) (agents.Outcome, error) {
 	var out agents.Outcome
 	say := func(format string, a ...any) { out.Lines = append(out.Lines, fmt.Sprintf(format, a...)) }
+	skipped := func(subject, format string, a ...any) {
+		say(format, a...)
+		out.Notices = append(out.Notices, agents.Notice{Kind: agents.NoticeLinked, Subject: subject, Text: out.Lines[len(out.Lines)-1]})
+	}
 	settings, state := settingsPath(rc.Profile), stateJSON(rc.Profile)
 
 	if style := r.OutputStyle; style != "" {
@@ -56,7 +60,7 @@ func (r *rules) After(rc agents.RuleCtx) (agents.Outcome, error) {
 		case !changed:
 			say("output_style: %s already set", style)
 		case linked:
-			say("output_style: skipped, settings.json is a symlink to %s (this tool never replaces a link with a regular file)", target)
+			skipped("settings.json", "output_style: skipped, settings.json is a symlink to %s (this tool never replaces a link with a regular file)", target)
 		case rc.Write:
 			if err := fsutil.WriteFileAtomic(settings, data, 0o600); err != nil {
 				return out, err
@@ -80,7 +84,7 @@ func (r *rules) After(rc agents.RuleCtx) (agents.Outcome, error) {
 		case len(names) == 0:
 			say("mcp_guard: no duplicates")
 		case linked:
-			say("mcp_guard: skipped, .claude.json is a symlink to %s (this tool never replaces a link with a regular file); duplicates left: %s", target, strings.Join(names, ", "))
+			skipped(".claude.json", "mcp_guard: skipped, .claude.json is a symlink to %s (this tool never replaces a link with a regular file); duplicates left: %s", target, strings.Join(names, ", "))
 		case rc.Write:
 			if err := RemoveMCPServers(state, names); err != nil {
 				return out, fmt.Errorf("mcp_guard: %w", err)
