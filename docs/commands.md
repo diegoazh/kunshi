@@ -8,6 +8,7 @@ kunshi profile discover [--yes] [--config PATH]
 kunshi profile add NAME --root PATH [--agent AGENT] [--default] [--config PATH]
 kunshi profile list [--config PATH]
 kunshi profile remove NAME [--config PATH]
+kunshi profile rename OLD NEW [--config PATH]
 kunshi sync [--profile NAME ...] [--dry-run] [--config PATH]
 kunshi status [--profile NAME ...] [--config PATH]
 kunshi restore --profile NAME --backup ID [--config PATH]
@@ -93,6 +94,33 @@ kunshi profile remove NAME
 ```
 
 Removes the profile from the config and nothing else: not its folder, not the state directory, not its backups (they stay in the state directory). Removing the last profile is allowed; an unknown name is an error.
+
+## profile rename
+
+```sh
+kunshi profile rename OLD NEW
+```
+
+Renames a profile in the config and carries its history, which the state directory keeps under the profile's name: the backups, the last-sync record, the per-profile gentle-ai home and the stored upstream records. The profile's folder, agent, default flag, post-rules and backup settings stay as they are, and so do the backup IDs and the backed-up files; only the profile name recorded in each backup's manifest changes. Afterwards `status` and `restore` work under the new name. Changing `name:` by hand leaves that history behind.
+
+It prints the old and new name and what moved. A backup whose manifest is corrupt or names another profile moves with the rest, unaltered, and is listed.
+
+Everything is checked before the first change, and on any of these nothing changes:
+
+- OLD is not in the config;
+- NEW is not a valid name, is the same as OLD, or is another profile's name (also when only the case differs);
+- the state directory already holds anything under NEW, for example the backups left by `profile remove`. State is never merged or overwritten: move or delete it first;
+- a folder or file to be moved is a symlink or a junction, or is not of the expected type;
+- a backup manifest exists but cannot be read (permissions, disk error);
+- the config path holds a control character or is not valid UTF-8.
+
+The state directory itself may be a symlink: that is supported, and only links inside it are refused.
+
+gentle-ai's own backups, under `gentle-ai-home/<name>/backups` in the state directory, move with the folder but keep the old path in their manifests. kunshi's backups are not affected.
+
+A change of case only (`Work` to `work`) is allowed.
+
+An interrupted rename is dealt with for you: it is undone, or, if it had already taken effect, completed. A failed step is undone at once; after a killed process, the next `sync`, `restore`, `accept`, `backup prune` or profile command that changes something does it first and says so (`status`, `profile list` and dry runs only read). A command refuses only when that is not possible, for example because it uses another `--config` than the rename did, and says why.
 
 All profile commands and `init` take the same run lock as `accept` around the edit, so two of them (or a `sync`) never overwrite each other's change; a second one fails at once and names the holder. When `init` or `profile discover` would ask questions, they check the lock first and fail before the first one, so your answers are never lost to a running `sync`; the lock is not held while you answer, only for the write. `profile discover` and `profile list` also take it, briefly, to read the config, so while another run holds it they fail with the same message. They edit the file in place: comments and key order are kept (quoting and blank lines may be normalized), the file keeps its mode, the result is validated with the same parser as every other command before an atomic replace, and on any error the file is untouched.
 

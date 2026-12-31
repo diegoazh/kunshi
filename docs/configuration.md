@@ -18,7 +18,7 @@ You do not have to write it by hand: [`kunshi init`](/commands#init) creates it 
 
 | Key | Meaning |
 | --- | --- |
-| `name` | Unique name. Used with `--profile`. |
+| `name` | Unique name. Used with `--profile`. The profile's history is kept under it, so change it with [`kunshi profile rename`](/commands#profile-rename), not by hand. |
 | `agent` | `claude-code` (default when omitted), `codex` or `opencode`. |
 | `root` | Config root of the installation, for example `~/.claude-work`. |
 | `default` | At most one per agent. Its root must be the agent's default root (see below). A default profile runs with your real `HOME`. |
