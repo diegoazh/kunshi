@@ -66,31 +66,41 @@ func Accept(path, home, profile, alias string, a Acceptance, extra func(postRule
 // validates the result with the real home before atomically replacing the
 // file. The file keeps its mode. On any error the file is untouched.
 func editFile(path, home string, mutate func(top *yaml.Node) (changed bool, err error)) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return fmt.Errorf("%s: top level is not a mapping", path)
-	}
-	changed, err := mutate(doc.Content[0])
+	out, changed, err := prepareEdit(path, home, mutate)
 	if err != nil || !changed {
 		return err
-	}
-	out, err := encode(&doc)
-	if err != nil {
-		return err
-	}
-	if _, err := Parse(out, home); err != nil {
-		return fmt.Errorf("refusing to write an invalid config: %w", err)
 	}
 	// The user's own config, edited on request: a symlinked config keeps its
 	// link and the real file is updated.
 	return fsutil.WriteFileKeepLink(path, out, 0o600)
+}
+
+// prepareEdit is editFile without the write: it returns the validated new
+// content and whether mutate changed anything.
+func prepareEdit(path, home string, mutate func(top *yaml.Node) (changed bool, err error)) ([]byte, bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false, err
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, false, fmt.Errorf("%s: %w", path, err)
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, false, fmt.Errorf("%s: top level is not a mapping", path)
+	}
+	changed, err := mutate(doc.Content[0])
+	if err != nil || !changed {
+		return nil, false, err
+	}
+	out, err := encode(&doc)
+	if err != nil {
+		return nil, false, err
+	}
+	if _, err := Parse(out, home); err != nil {
+		return nil, false, fmt.Errorf("refusing to write an invalid config: %w", err)
+	}
+	return out, true, nil
 }
 
 func encode(doc *yaml.Node) ([]byte, error) {

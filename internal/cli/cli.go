@@ -34,6 +34,7 @@ const usageBody = `usage:
   kunshi profile add NAME --root PATH [--agent AGENT] [--default] [--config PATH]
   kunshi profile list [--config PATH]
   kunshi profile remove NAME [--config PATH]
+  kunshi profile rename OLD NEW [--config PATH]
   kunshi sync [--profile NAME ...] [--dry-run] [--config PATH]
   kunshi status [--profile NAME ...] [--config PATH]
   kunshi restore --profile NAME --backup ID [--config PATH]
@@ -47,12 +48,15 @@ add -h to a command to list its options.
 commands:
   init     create the config: find gentle-ai and your agent installs, ask before adding
            each one. Never overwrites an existing config. --yes accepts every install.
-  profile  manage the profiles in the config; it never touches a profile's folder,
-           the state directory or backups:
+  profile  manage the profiles in the config; it never touches a profile's folder:
              discover  find installs not configured yet and offer to add them
              add       add one profile by hand
              list      show the configured profiles
-             remove    take a profile out of the config
+             remove    take a profile out of the config; the state directory stays
+             rename    rename a profile and carry its history: backups, last sync and
+                       other records in the state directory. An interrupted rename is
+                       undone, or completed if it had already taken effect, by the
+                       next command that changes something
   sync     run stock 'gentle-ai sync --agent <agent>' for each profile (default
            profiles first), then its post-rules. Backs up first; a failing profile is
            restored from its backup and the others continue. --dry-run passes
@@ -206,6 +210,10 @@ type cmdFlags struct {
 	backup   string
 }
 
+// acquireRunLock is runlock.Acquire; a variable so a test can act between the
+// first read of the config and the lock.
+var acquireRunLock = runlock.Acquire
+
 // Run executes one command and returns the exit code. Everything written to
 // stdout and stderr passes through safetext: file names, link targets,
 // gentle-ai output and error text come from outside and may carry terminal
@@ -267,18 +275,35 @@ func Run(ctx context.Context, args []string, rt Runtime, stdout, stderr io.Write
 		return ExitError
 	}
 
-	cfg, err := config.Load(f.config, rt.Env.Home)
-	if err != nil {
-		fmt.Fprintf(stderr, "config: %v\n(see examples/config.yaml in the kunshi repository)\n", err)
+	var cfg *config.Config
+	load := func() bool {
+		var err error
+		if cfg, err = config.Load(f.config, rt.Env.Home); err != nil {
+			fmt.Fprintf(stderr, "config: %v\n(see examples/config.yaml in the kunshi repository)\n", err)
+		}
+		return err == nil
+	}
+	// Read before the lock, so a bad config is reported even while another run
+	// holds it.
+	if !load() {
 		return ExitError
 	}
 	if (cmd == "sync" && !f.dryRun) || cmd == "restore" || cmd == "accept" {
-		lock, err := runlock.Acquire(rt.Env.StateDir)
+		lock, err := acquireRunLock(rt.Env.StateDir)
 		if err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", cmd, err)
 			return ExitError
 		}
 		defer lock.Release()
+		if err := recoverRename(rt, f.config, stdout); err != nil {
+			fmt.Fprintf(stderr, "%s: %v\n", cmd, err)
+			return ExitError
+		}
+		// Read again: a run that held the lock until now, a rename above all,
+		// may have changed the profiles.
+		if !load() {
+			return ExitError
+		}
 	}
 	if cmd == "sync" {
 		// Before any gentle-ai run or pruning, and under the lock for a real sync.

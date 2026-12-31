@@ -53,8 +53,8 @@ func lockFree(rt Runtime) func() error {
 }
 
 // lockedAdd adds the profiles under the run lock and returns them as written.
-func lockedAdd(rt Runtime, cfgPath string, nps []config.NewProfile) (added []config.NewProfile, err error) {
-	err = locked(rt, func() (err error) {
+func lockedAdd(rt Runtime, cfgPath string, nps []config.NewProfile, stdout io.Writer) (added []config.NewProfile, err error) {
+	err = lockedChange(rt, cfgPath, stdout, func() (err error) {
 		added, err = config.AddProfiles(cfgPath, rt.Env.Home, nps)
 		return err
 	})
@@ -174,7 +174,7 @@ func checkExecutable(path string) error {
 }
 
 func runProfile(rt Runtime, rest []string, stdout, stderr io.Writer) int {
-	const actions = "discover, add, list, remove"
+	const actions = "discover, add, list, remove, rename"
 	if len(rest) == 0 {
 		fmt.Fprintf(stderr, "profile: an action is required (%s); see 'kunshi help'\n", actions)
 		return ExitError
@@ -192,6 +192,8 @@ func runProfile(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 		return runList(rt, rest, stdout, stderr)
 	case "remove":
 		return runRemove(rt, rest, stdout, stderr)
+	case "rename":
+		return runRename(rt, rest, stdout, stderr)
 	}
 	fmt.Fprintf(stderr, "profile: unknown action %q (%s)\n", action, actions)
 	return ExitError
@@ -215,6 +217,11 @@ func runDiscover(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return ExitError
 	}
+	// Recovered, or refused, before anything is asked.
+	if err := lockedChange(rt, cfgPath, stdout, func() error { return nil }); err != nil {
+		fmt.Fprintf(stderr, "profile discover: %v\n", err)
+		return ExitError
+	}
 	found, notes := discover.Find(rt.Env.Home, getenvOf(rt.Env.Environ), cfg.Profiles)
 	chosen, err := choose(rt, found, notes, yes, "use --yes to add them all with the proposed names, add one with `kunshi profile add NAME --root PATH`, or run in a terminal to choose", cfg.Profiles, lockFree(rt), stdout)
 	if err != nil {
@@ -224,7 +231,7 @@ func runDiscover(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 	if len(chosen) == 0 {
 		return ExitOK
 	}
-	added, err := lockedAdd(rt, cfgPath, chosen)
+	added, err := lockedAdd(rt, cfgPath, chosen, stdout)
 	if err != nil {
 		fmt.Fprintf(stderr, "profile discover: %v\n", err)
 		return ExitError
@@ -260,7 +267,7 @@ func runAdd(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 	// before it could hold the file open while another add renames over it.
 	np := config.NewProfile{Name: pos[0], Agent: agent, Root: root, Default: def}
 	nps := []config.NewProfile{np}
-	added, err := lockedAdd(rt, cfgPath, nps)
+	added, err := lockedAdd(rt, cfgPath, nps, stdout)
 	if err != nil {
 		fmt.Fprintf(stderr, "profile add: %v\n", err)
 		if errors.Is(err, os.ErrNotExist) {
@@ -327,7 +334,7 @@ func runRemove(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "profile remove: unexpected argument %q\n", pos[1])
 		return ExitError
 	}
-	if err := locked(rt, func() error { return config.RemoveProfile(cfgPath, rt.Env.Home, pos[0]) }); err != nil {
+	if err := lockedChange(rt, cfgPath, stdout, func() error { return config.RemoveProfile(cfgPath, rt.Env.Home, pos[0]) }); err != nil {
 		fmt.Fprintf(stderr, "profile remove: %v\n", err)
 		if errors.Is(err, os.ErrNotExist) {
 			fmt.Fprintln(stderr, "run `kunshi init` to create it")

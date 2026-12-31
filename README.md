@@ -130,6 +130,7 @@ Unknown keys are an error. Ready-to-copy files are in [`examples/`](examples/): 
 | `profile add NAME --root PATH [--agent AGENT] [--default] [--config PATH]` | Add one profile by hand. |
 | `profile list [--config PATH]` | Show the configured profiles. |
 | `profile remove NAME [--config PATH]` | Take a profile out of the config. Its folder, the state directory and backups are not touched. |
+| `profile rename OLD NEW [--config PATH]` | Rename a profile and carry its history: backups, last sync and the other records kept under its name. |
 | `sync [--profile NAME ...] [--dry-run] [--config PATH]` | Run gentle-ai for each profile, then its post-rules. `--dry-run` previews. |
 | `status [--profile NAME ...] [--config PATH]` | Last sync, post-rule drift and available backups. Never writes. |
 | `restore --profile NAME --backup ID [--config PATH]` | Put back the files of a backup, hashes verified first. |

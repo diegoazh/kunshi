@@ -61,6 +61,8 @@ It works on every configured profile, or on the ones named with `--profile`, wha
 
 Backup folders whose profile is not in the config (for example after `profile remove`) are listed as "not in the config" and are deleted only when you name them with `--profile NAME`; they keep `--keep` or 10, and the last-sync record, if one is left, still protects its backup.
 
+To rename a profile and keep its backups, use [`profile rename`](/commands#profile-rename): the backups keep their IDs, `restore` takes them under the new name, and markers of unfinished runs and the protection of the last sync's backup move with them.
+
 ### What pruning deletes
 
 Only folders that are direct children of `<state dir>/backups/<profile>/` and are named like a backup id (`20261203T190422Z`, `-2` after a collision). Anything else in that folder (a file, a folder with another name, a link) is left alone and reported. Each folder is removed through a directory handle that never follows a link or a Windows junction, and the path is checked again right before each deletion.
