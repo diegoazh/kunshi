@@ -16,6 +16,8 @@ kunshi sync
 - **Each one keeps its own rules**, such as a different output style for work.
 - **A backup before every change.** If an update fails, that install goes back to how it was.
 
+When an update changes something you may care about, `sync` ends with one line such as `3 things to review: kunshi review`. Run that and answer yes or no with the arrow keys; you do not edit any file.
+
 Works with Claude Code, Codex and OpenCode. If you have only one install of each, you don't need it.
 
 > **Independent community tool.** kunshi is not affiliated with, endorsed by, or supported by Gentle AI or its maintainers. Gentle AI™ is a trademark of Alan Buscaglia.
@@ -38,7 +40,7 @@ People who use gentle-ai and keep more than one installation of the same agent, 
 - Isolates every non-default profile under a temporary `HOME`, and checks before each run that gentle-ai will resolve that profile's root.
 - Applies per-profile post-sync rules: instruction-file block filter, root-path rewrite and, for Claude Code, output style, local review rules and an MCP duplicate guard.
 - Backs up first, rolls a failed profile back automatically, and offers `restore`.
-- Keeps what the rules do not mention and lists it at the end as optional things to review; `accept` records your decision.
+- Never stops to ask during a sync. What there is to decide waits for `review`, which asks one question at a time; answering is optional.
 
 ## What it does not do
 
@@ -99,6 +101,7 @@ go build -trimpath -o ~/.local/bin/kunshi ./cmd/kunshi
 kunshi init            # create the config; asks before adding each install it finds
 kunshi sync --dry-run  # preview what a sync would change
 kunshi sync            # update every profile
+kunshi review          # answer what the last sync left to decide, if anything
 kunshi status          # last sync, drift, backups
 ```
 
@@ -132,10 +135,11 @@ Unknown keys are an error. Ready-to-copy files are in [`examples/`](examples/): 
 | `profile remove NAME [--config PATH]` | Take a profile out of the config. Its folder, the state directory and backups are not touched. |
 | `profile rename OLD NEW [--config PATH]` | Rename a profile and carry its history: backups, last sync and the other records kept under its name. |
 | `sync [--profile NAME ...] [--dry-run] [--verbose] [--config PATH]` | Run gentle-ai for each profile, then its post-rules. One line per profile; `--verbose` shows every step, `--dry-run` previews. |
+| `review [--profile NAME ...] [--config PATH]` | Answer what a sync left to decide, one question at a time: arrow keys and Enter, `q` to quit. Applied together at the end, after a backup. |
 | `status [--profile NAME ...] [--config PATH]` | Last sync, post-rule drift and available backups. Never writes. |
 | `restore --profile NAME --backup ID [--config PATH]` | Put back the files of a backup, hashes verified first. |
 | `backup prune [--profile NAME ...] [--keep N] [--dry-run] [--yes] [--config PATH]` | Delete old backups: prints what it keeps and deletes, then asks once. `--keep N` overrides the config for this run. |
-| `accept --profile NAME [--config PATH]` | Record what you reviewed, so those notices stop. Optional. |
+| `accept --profile NAME [--config PATH]` | Record everything as seen and keep your own text, without questions. Optional. |
 | `version` | Print `kunshi <version>`. Needs no config. |
 | `help` | Usage. Add `-h` to a command to list its options. |
 

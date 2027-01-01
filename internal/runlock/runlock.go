@@ -41,7 +41,7 @@ func Acquire(stateDir string) (*Lock, error) {
 	if err := tryLock(f); err != nil {
 		holder, _ := os.ReadFile(path)
 		f.Close()
-		return nil, fmt.Errorf("another kunshi run holds %s (pid %s); wait for it to finish", path, strings.TrimSpace(string(holder)))
+		return nil, fmt.Errorf("kunshi is already running (pid %s), for example a review waiting for your answers: finish or quit it, then try again (lock file %s)", strings.TrimSpace(string(holder)), path)
 	}
 	_ = f.Truncate(0)
 	_, _ = f.WriteAt([]byte(fmt.Sprintf("%d\n", os.Getpid())), 0)

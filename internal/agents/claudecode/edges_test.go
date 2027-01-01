@@ -59,12 +59,12 @@ func TestNativeReviewDriftFromTheSnapshot(t *testing.T) {
 	if err := os.Remove(x.target); err != nil {
 		t.Fatal(err)
 	}
-	if got := drift(); !strings.Contains(got, "target does not exist") {
+	if got := drift(); !strings.Contains(got, "rules file does not exist") {
 		t.Errorf("missing target: %q", got)
 	}
 	x.write(x.target, "mine\n")
 	x.write(x.tmpl, "<!-- upstream:No such heading -->\n")
-	if got := drift(); strings.Contains(got, "native_review") {
+	if got := drift(); strings.Contains(got, "review rules") {
 		t.Errorf("a regeneration that is not possible is not drift: %q", got)
 	}
 }

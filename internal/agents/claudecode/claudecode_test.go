@@ -141,7 +141,7 @@ func TestParseRulesExpandsTildeAndReadsPluginMap(t *testing.T) {
 	if r.plugins["engram"] != "engram@engram" || len(r.plugins) != 1 {
 		t.Errorf("default plugin map: %v", r.plugins)
 	}
-	if len(r.Targets()) != 1 || len(r.Allowed()) != 1 || !r.NeedsInstruction() {
+	if len(r.Targets()) != 1 || len(r.Allowed()) != 2 || !r.NeedsInstruction() {
 		t.Error("native_review adds a target, an allowed path and needs the instruction text")
 	}
 	none := parseRules(t, "/h", "")

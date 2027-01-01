@@ -156,14 +156,24 @@ func rememberedPath(env Env, profile string) string {
 	return filepath.Join(env.StateDir, pieceRemembered, profile, "entries.json")
 }
 
-// rememberedNames reads the recorded names; a missing or unreadable record
+// declinedPath lists the new entries the user did not want backed up.
+func declinedPath(env Env, profile string) string {
+	return filepath.Join(env.StateDir, pieceRemembered, profile, "declined.json")
+}
+
+// readNames reads a list of top-level names; a missing or unreadable record
 // holds none. The record is data on disk, so only plain names are taken.
-func rememberedNames(env Env, profile string) []string {
+func readNames(path string) []string {
 	var out []string
-	if data, err := os.ReadFile(rememberedPath(env, profile)); err == nil {
+	if data, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(data, &out)
 	}
 	return slices.DeleteFunc(out, func(n string) bool { return !plainName(n) })
+}
+
+// rememberedNames reads the recorded names.
+func rememberedNames(env Env, profile string) []string {
+	return readNames(rememberedPath(env, profile))
 }
 
 // leftOut is a recorded entry that does not qualify for this backup.
@@ -209,9 +219,10 @@ func (s *syncer) remember(pa paths, names []string, listed map[string]bool) (not
 		notices = append(notices, agents.Notice{Kind: kind, Subject: subject, Text: fmt.Sprintf(format, a...)})
 	}
 	list := rememberedNames(s.env, pa.p.Name)
+	declined := readDeclined(s.env, pa.p.Name)
 	added := false
 	for _, name := range names {
-		if slices.Contains(list, name) {
+		if _, refused := declined[name]; refused || slices.Contains(list, name) {
 			continue
 		}
 		why := notRememberable(name, pa.p.Driver.RuntimeEntries())

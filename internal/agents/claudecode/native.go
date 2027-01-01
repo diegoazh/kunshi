@@ -73,11 +73,30 @@ func unreviewed(nr *NativeReview, tpl, up string, modules []string, res NativeRe
 		docs = append(docs, modules[i])
 	}
 	var out []string
-	for _, d := range docs {
+	for i, d := range docs {
+		var moved []string
+		if i > 0 {
+			moved = wrapperHeadings(d)
+		}
 		for _, h := range UnreviewedUpstreamHeadings(tpl, d, nr.AdaptedSections, nr.IgnoredUpstreamSections) {
-			if !slices.Contains(out, h) {
+			if !slices.Contains(out, h) && !slices.Contains(moved, h) {
 				out = append(out, h)
 			}
+		}
+	}
+	return out
+}
+
+// wrapperHeadings are the headings a separate file has only because text was
+// moved into it: its title, and headings with no text of their own.
+func wrapperHeadings(doc string) (out []string) {
+	lines := splitLines(doc)
+	secs := parseSections(lines)
+	first := slices.IndexFunc(lines, func(l string) bool { return strings.TrimSpace(l) != "" })
+	for i, s := range secs {
+		title := i == 0 && len(secs) > 1 && s.start == first && s.endFull == len(lines)
+		if title || strings.TrimSpace(strings.Join(lines[s.start+1:s.endOwn], "")) == "" {
+			out = append(out, s.heading)
 		}
 	}
 	return out
@@ -92,6 +111,17 @@ func (r *rules) nativeReview(rc agents.RuleCtx, nr *NativeReview) (agents.Outcom
 		out.Notices = append(out.Notices, agents.Notice{Kind: kind, Subject: subject, Text: "native_review: " + fmt.Sprintf(format, a...)})
 	}
 	name := filepath.Base(nr.Target)
+	if rc.Write {
+		// Before the stored block is replaced: what it holds may be the text an
+		// adapted section started from.
+		if old, err := os.ReadFile(snapshotPath(rc)); err == nil {
+			if tpl, err := os.ReadFile(nr.Template); err == nil {
+				if err := remember(rc, nr, string(tpl), append([]string{string(old)}, moduleDocs(rc.Profile.Root)...)); err != nil {
+					return out, err
+				}
+			}
+		}
+	}
 	up, err := nativeSource(rc, nr)
 	if err != nil {
 		if rc.Dry {
@@ -103,6 +133,11 @@ func (r *rules) nativeReview(rc agents.RuleCtx, nr *NativeReview) (agents.Outcom
 	tpl, modules, res, err := regenerate(rc, nr, up)
 	if err != nil {
 		return out, fmt.Errorf("template: %w", err)
+	}
+	if rc.Write {
+		if err := remember(rc, nr, tpl, append([]string{up}, modules...)); err != nil {
+			return out, err
+		}
 	}
 	for _, n := range res.Notes {
 		note(agents.NoticeSection, n.Heading, "%s", n.Text)
@@ -119,7 +154,18 @@ func (r *rules) nativeReview(rc agents.RuleCtx, nr *NativeReview) (agents.Outcom
 	}
 	if len(res.Problems) > 0 {
 		say("native_review: left %s as it is", name)
-		note(agents.NoticeNativeReview, name, "%s was left as it is: %s", name, strings.Join(res.Problems, "; "))
+		problems := slices.Clone(res.Problems)
+		// A copied part gentle-ai removed is a question for review, not a
+		// mistake to fix by hand.
+		removed, _ := review{rc: rc, nr: nr, up: up, modules: modules, tpl: lf(tpl)}.removedCopies()
+		for _, c := range removed {
+			note(agents.NoticeRemoved, c.heading, "upstream no longer has the copied part %q", c.heading)
+			missing := fmt.Sprintf("upstream heading %q %v", c.heading, errNoHeading)
+			problems = slices.DeleteFunc(problems, func(p string) bool { return p == missing })
+		}
+		if len(problems) > 0 {
+			note(agents.NoticeNativeReview, name, "%s was left as it is: %s", name, strings.Join(problems, "; "))
+		}
 		return out, nil
 	}
 	switch target, linked := fsutil.LinkTarget(nr.Target); {
@@ -142,6 +188,8 @@ func (r *rules) nativeReview(rc agents.RuleCtx, nr *NativeReview) (agents.Outcom
 	return out, nil
 }
 
+const driftMissing = "your review rules file does not exist yet; run kunshi sync"
+
 // nativeDrift compares the target with a regeneration from the last stored
 // upstream snapshot, which is all that is left of the block once CLAUDE.md is
 // filtered. A regeneration that is not possible is not drift: the sync says so
@@ -152,20 +200,20 @@ func (r *rules) nativeDrift(rc agents.RuleCtx, nr *NativeReview) []string {
 	snap, err := os.ReadFile(snapshotPath(rc))
 	if err != nil {
 		if missing {
-			return []string{"native_review: target does not exist"}
+			return []string{driftMissing}
 		}
 		return nil // never synced: nothing to compare with
 	}
 	_, _, res, err := regenerate(rc, nr, string(snap))
 	switch {
 	case err != nil:
-		return []string{"native_review: template is unreadable"}
+		return []string{"the file with your wording of the review rules cannot be read: " + nr.Template}
 	case len(res.Problems) > 0:
 		return nil
 	case missing:
-		return []string{"native_review: target does not exist"}
+		return []string{driftMissing}
 	case res.Output != string(cur):
-		return []string{"native_review: native-review.md differs from regenerating the last upstream snapshot"}
+		return []string{"your review rules file is not what kunshi would write now; run kunshi sync"}
 	}
 	return nil
 }

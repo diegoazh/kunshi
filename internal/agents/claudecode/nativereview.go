@@ -116,6 +116,9 @@ func RegenerateNativeReview(in NativeReviewInput) NativeReviewResult {
 	}
 	for _, a := range in.Adapted {
 		text, err := lookup(a.Heading, false)
+		if errors.Is(err, errNoHeading) && a.UpstreamSHA256 == goneHash {
+			continue // removed upstream, and the user chose to keep theirs
+		}
 		if err != nil {
 			note(a.Heading, "adapted section %q: %v; your text is kept", a.Heading, err)
 			continue

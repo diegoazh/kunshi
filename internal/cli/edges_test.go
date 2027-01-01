@@ -13,7 +13,7 @@ import (
 
 func TestShortReportKeepsOnlyWarningNotesAndSaysWhenNoBackupWasTaken(t *testing.T) {
 	var out bytes.Buffer
-	printReport(&out, &engine.SyncReport{GentleAIVersion: "v", Notes: []string{"a note", "warning: careful"}, Results: []engine.ProfileResult{{Name: "p", Status: engine.StatusFailed, Err: errors.New("no root")}}}, false, false)
+	printReport(&out, &engine.SyncReport{GentleAIVersion: "v", Notes: []string{"a note", "warning: careful"}, Results: []engine.ProfileResult{{Name: "p", Status: engine.StatusFailed, Err: errors.New("no root")}}}, false, false, engine.Found{})
 	got := out.String()
 	for _, want := range []string{"warning: careful", "no backup was taken"} {
 		if !strings.Contains(got, want) {

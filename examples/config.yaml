@@ -19,7 +19,7 @@ profiles:
       claude_md:
         # Marker blocks of CLAUDE.md (top-level or nested) listed in drop_blocks
         # are removed. Everything else stays; a block in neither list is named
-        # under "To review (optional)".
+        # by `kunshi review`.
         keep_blocks:
           - my-rules:core                   # your own block, never touched by gentle-ai
           - gentle-ai:engram-protocol

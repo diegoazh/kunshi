@@ -154,3 +154,13 @@ func TestLinkTarget(t *testing.T) {
 		t.Error("a missing path is not a link")
 	}
 }
+
+func TestBeforeWriteRunsAheadOfEveryAtomicWrite(t *testing.T) {
+	var seen []string
+	BeforeWrite = func(path string) { seen = append(seen, path) }
+	t.Cleanup(func() { BeforeWrite = nil })
+	path := filepath.Join(t.TempDir(), "f")
+	if err := WriteFileAtomic(path, []byte("x"), 0o600); err != nil || len(seen) != 1 || seen[0] != path {
+		t.Errorf("%v %v", seen, err)
+	}
+}

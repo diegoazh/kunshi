@@ -10,6 +10,7 @@ kunshi profile list [--config PATH]
 kunshi profile remove NAME [--config PATH]
 kunshi profile rename OLD NEW [--config PATH]
 kunshi sync [--profile NAME ...] [--dry-run] [--verbose] [--config PATH]
+kunshi review [--profile NAME ...] [--config PATH]
 kunshi status [--profile NAME ...] [--config PATH]
 kunshi restore --profile NAME --backup ID [--config PATH]
 kunshi backup prune [--profile NAME ...] [--keep N] [--dry-run] [--yes] [--config PATH]
@@ -22,7 +23,7 @@ kunshi help
 
 A config with no profiles is valid, but `sync` and `status` refuse it with "no profiles configured; add one with `kunshi profile discover` or `kunshi profile add NAME --root PATH`".
 
-`--profile` can be repeated for `sync`, `status` and `backup prune`. `restore` and `accept` need exactly one. `--config` defaults to `~/.config/kunshi/config.yaml`.
+`--profile` can be repeated for `sync`, `review`, `status` and `backup prune`. `restore` and `accept` need exactly one. `--config` defaults to `~/.config/kunshi/config.yaml`.
 
 ## Exit codes
 
@@ -120,7 +121,7 @@ gentle-ai's own backups, under `gentle-ai-home/<name>/backups` in the state dire
 
 A change of case only (`Work` to `work`) is allowed.
 
-An interrupted rename is dealt with for you: it is undone, or, if it had already taken effect, completed. A failed step is undone at once; after a killed process, the next `sync`, `restore`, `accept`, `backup prune` or profile command that changes something does it first and says so (`status`, `profile list` and dry runs only read). A command refuses only when that is not possible, for example because it uses another `--config` than the rename did, and says why.
+An interrupted rename is dealt with for you: it is undone, or, if it had already taken effect, completed. A failed step is undone at once; after a killed process, the next `sync`, `review`, `restore`, `accept`, `backup prune` or profile command that changes something does it first and says so (`status`, `profile list` and dry runs only read). A command refuses only when that is not possible, for example because it uses another `--config` than the rename did, and says why.
 
 All profile commands and `init` take the same run lock as `accept` around the edit, so two of them (or a `sync`) never overwrite each other's change; a second one fails at once and names the holder. When `init` or `profile discover` would ask questions, they check the lock first and fail before the first one, so your answers are never lost to a running `sync`; the lock is not held while you answer, only for the write. `profile discover` and `profile list` also take it, briefly, to read the config, so while another run holds it they fail with the same message. They edit the file in place: comments and key order are kept (quoting and blank lines may be normalized), the file keeps its mode, the result is validated with the same parser as every other command before an atomic replace, and on any error the file is untouched.
 
@@ -130,23 +131,68 @@ Runs `gentle-ai sync --agent <agent>` for each profile (default profile first, t
 
 **`--dry-run`** passes gentle-ai's `--dry-run`, takes no backup, writes no state and no profile file, and reports what the post-rules would do on the current files. It does not promise that nothing on the machine is written: gentle-ai runs its own probes even in a dry run (for example `opencode --version`), and for a default profile they run with your real `HOME`.
 
-A sync prints one line per profile with its result, the error of a failed one (what failed, whether the profile was restored and the backup ID), and then, only when there is something to look at, a `To review (optional):` list per profile. Notices of one kind share a line, which names up to three items and otherwise gives their number; sections you adapted are always named, first, and so are new entries, saying which are in the backups and which are not. `--verbose` and the last-sync record list every one:
+A sync prints one line per profile with its result, and the error of a failed one (what failed, whether the profile was restored and the backup ID). A sync never stops to ask anything. When there is something to decide, its last line says how many and what to run:
 
 ```text
 kunshi sync with gentle-ai 5.4.0
 main: ok
 work: ok (no changes)
 
-To review (optional):
-  work:
-    - instruction_file: block "gentle-ai:agent-routing" is in neither keep_blocks nor drop_blocks; it is kept in CLAUDE.md
+3 things to review: kunshi review
 ```
+
+Messages that have nothing to answer, such as a warning, are listed above that line under `Notes:`, in plain words. `--verbose` and the last-sync record list every item.
 
 **`--verbose`** adds every step of each profile; `--dry-run` implies it. A sync that changes nothing deletes its own backup. Any change or failure keeps it.
 
 After a profile ends `ok`, the sync prunes that profile's old backups when its `backups.auto_prune` is on (the default): it keeps the newest `backups.keep` (10 by default) and always the backup of the last sync, and reports `removed 3 old backups (keeps 10)`. A profile that ends failed or rolled back is never pruned. A sync that finds profiles without a `backups` block adds it with the defaults before it runs anything and prints one line (`added backups settings to profiles personal, work (auto_prune: true, keep: 10); edit <config path> to change them`); with `--dry-run` it writes nothing and says `would add backups settings to ...`.
 
-`sync` (not `--dry-run`) takes a lock: a second concurrent run fails at once and names the holder's pid. Ctrl+C and SIGTERM (and SIGHUP on Unix unless it was ignored when the process started) cancel the run, roll back the running profile, remove its temporary home and exit 1; profiles that had not started are reported as skipped.
+`sync` (not `--dry-run`) takes a lock: a second concurrent run fails at once, says that kunshi is already running (for example a review waiting for your answers) and names its pid. Ctrl+C and SIGTERM (and SIGHUP on Unix unless it was ignored when the process started) cancel the run, roll back the running profile, remove its temporary home and exit 1; profiles that had not started are reported as skipped.
+
+## review
+
+```sh
+kunshi review
+```
+
+Answers what `sync` left to decide, one question at a time. Each screen says in one sentence what changed, shows the lines removed (`-`) and added (`+`), and offers the answers. Move with the Up and Down arrows and press Enter:
+
+```text
+personal · 1 of 3
+
+gentle-ai added a new part to its review rules: "Scope check".
+
+    + ## Scope check
+    + 
+    + Look at the scope before starting.
+
+  > Yes, add it to my rules
+    No, I don't want it
+    Decide later
+  Up/Down to move, Enter to choose, q to quit without changing anything
+```
+
+- **Yes** takes the change. Where you had rewritten a text in your own words, kunshi puts the change into your text. If the change is in lines you had also changed, or kunshi no longer has the older text to compare with, it shows both versions and you choose one.
+- **No** keeps things as yours, and you are not asked again. For a part you had rewritten, you are asked again only if it changes again.
+- **Decide later** leaves the question pending.
+
+When gentle-ai removes a part of its review rules that you copy as it is, you are asked whether to remove it from your rules too. "No" keeps its last text as your own, and you are asked again only if gentle-ai brings the part back. If that last text can no longer be found, only "Yes" and "Decide later" are offered. Until you answer, your review-rules file stays as it was.
+
+**Enter alone never removes your text.** Where "Yes" would take text out of your files, the option that keeps it is the one already selected. If profiles share a review-rules template, the question names them, and a part that one of them still receives is not removed. A part you copy that only some of them receive is a note for the others, not a mistake. If your answers for two of them cannot both be in the shared file, one is applied (keeping text wins over changing it, and changing over removing; between two texts, the first) and the other is shown as not applied, with the reason, and not recorded. kunshi only asks about removing a part that gentle-ai has sent that profile before; otherwise it just says there is nothing to compare with.
+
+Some questions offer no "No", because saying no could not be kept: new loose lines in the instruction file (they are written again at every sync), and a marked section that may be yours. For a new file or folder, "No" leaves it where it is and stops backing it up; only a `.log` or `.tmp` file is deleted, and the answer says so. If a later sync changes something you said "No" to, you are asked again. Changes you make yourself do not count, and neither do files that change by themselves (logs, caches, temporary files), databases or credentials, which kunshi does not open for this.
+
+After the last question kunshi shows your answers, takes a backup and applies them all together. If anything fails, everything is put back. Quitting earlier with `q`, Esc or Ctrl+C changes nothing. Without a terminal, `review` only lists the questions and exits 0.
+
+**One key, one question.** What you type before a question is on screen is ignored. When the lines shown are longer than the screen, the question is repeated next to the answers.
+
+**If it is interrupted while saving.** kunshi first records everything it is about to write, and writes your config file last. If the run is killed in between, `status` says so, and the next command that changes something (`sync`, `review`, `restore`, `accept`, `backup prune` or a profile command) deals with it first. Once your config file records the answers, they are kept, and later edits of yours are left alone. Before that, the remaining writes are made, or, if you changed one of those files meanwhile, what was written is taken back and you are asked again. A file you changed is never overwritten.
+
+**Undoing.** `kunshi restore` with the backup ID that `review` printed puts the files back, but it does not undo the answers kunshi recorded, so you are not asked again.
+
+**If a file cannot be read.** When your config file has a mistake, `review` changes nothing, names the file and says what is wrong. A mistake in the review-rules template or the instruction file of one profile skips only that profile: `review` names it, goes on with the others and exits 1.
+
+**Advanced.** Answers are written to your config file (`keep_blocks`, `drop_blocks`, `accepted_text`, `ignored_upstream_sections`, `adapted_sections`) and to your review-rules template; see [How it works](/how-it-works#how-review-records-answers). Editing those files by hand is still supported and is never needed to answer a question.
 
 ## status
 
@@ -154,7 +200,7 @@ Per profile: the last sync (time, status, gentle-ai version, backup id or "no ba
 
 When a backup was taken by a run that did not finish (it was killed, or its rollback failed), `status` adds a line for it: `backup 20261218T101500Z is from a run that did not finish; restore it with kunshi restore --profile NAME --backup 20261218T101500Z if the profile looks wrong`. That line is a note, not drift, and does not change the exit code: a last sync that failed or never finished already gives exit 2, and a later sync that ended well leaves the profile in a known state. See [Backups of a run that did not finish](/backups-and-restore#backups-of-a-run-that-did-not-finish).
 
-A last sync that failed or never finished is reported as drift (exit 2). The record cannot tell a sync running right now from one that was interrupted, so check for a running process before restoring. Notices of the last sync are shown as `to review (optional)` and do not change the exit code.
+A last sync that failed or never finished is reported as drift (exit 2). The record cannot tell a sync running right now from one that was interrupted, so check for a running process before restoring. When there is something to decide it shows the same line as `sync` (`1 thing to review: kunshi review`); other messages of the last sync are shown as `note:`. Neither changes the exit code.
 
 ## restore
 
@@ -162,7 +208,7 @@ A last sync that failed or never finished is reported as drift (exit 2). The rec
 kunshi restore --profile NAME --backup ID
 ```
 
-Puts back exactly the files of a backup this tool took, after verifying every SHA-256, writing only inside the profile's configured paths. It never prunes and never removes the backup. The full rules are on [Backups and restore](/backups-and-restore).
+It does not undo answers recorded by [`review`](#review) or `accept`. Puts back exactly the files of a backup this tool took, after verifying every SHA-256, writing only inside the profile's configured paths. It never prunes and never removes the backup. The full rules are on [Backups and restore](/backups-and-restore).
 
 ## backup prune
 
@@ -182,7 +228,9 @@ Backup folders whose name is not a configured profile are listed as "not in the 
 kunshi accept --profile NAME
 ```
 
-Optional: it records in your config what you reviewed, so the notices stop: new text lines go to `accepted_text`, blocks in neither list are added to `keep_blocks` (they stay in the file, as they already do), upstream headings that are not imported or adapted go to `ignored_upstream_sections`, and adapted sections get their new upstream hash. It does not stop the notice about a `keep_blocks` entry that is not found: remove the entry from `keep_blocks` yourself if the block is gone for good. Comments and key order in the config are kept. It then reapplies the post-rules from a fresh backup.
+Records as seen what it can and keeps your own text, without asking. Questions about parts gentle-ai removed from its review rules stay until answered in `review`. To decide item by item, use [`review`](#review).
+
+**Advanced.** It records in your config what you reviewed, so the notices stop: new text lines go to `accepted_text`, blocks in neither list are added to `keep_blocks` (they stay in the file, as they already do), upstream headings that are not imported or adapted go to `ignored_upstream_sections`, and adapted sections get their new upstream hash. It does not stop the notice about a `keep_blocks` entry that is not found: remove the entry from `keep_blocks` yourself if the block is gone for good. Comments and key order in the config are kept. It then reapplies the post-rules from a fresh backup.
 
 A heading the template imports that is missing upstream, or a forbidden phrase in an imported section, leaves your review-rules file as it is; `accept` cannot fix that, change the template.
 

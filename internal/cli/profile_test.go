@@ -771,7 +771,7 @@ func TestConfigEditsRefuseWhileAnotherRunHoldsTheLock(t *testing.T) {
 		"init":     {"init", "--yes", "--gentle-ai", x.ga(), "--config", fresh},
 	} {
 		code, _, errOut := x.run(args...)
-		if code != ExitError || !strings.Contains(errOut, "another kunshi run holds") {
+		if code != ExitError || !strings.Contains(errOut, "kunshi is already running") {
 			t.Errorf("%s: code=%d err=%q", name, code, errOut)
 		}
 	}
@@ -795,7 +795,7 @@ func TestParallelAddsNeverLoseAnUpdate(t *testing.T) {
 			name := fmt.Sprintf("p%d", i)
 			code, _, errOut := x.run("profile", "add", name, "--root", fmt.Sprintf("%s/.claude-p%d", x.home, i), "--config", x.cfg)
 			okRuns[i] = code == ExitOK
-			if code != ExitOK && !strings.Contains(errOut, "another kunshi run holds") {
+			if code != ExitOK && !strings.Contains(errOut, "kunshi is already running") {
 				t.Errorf("%s: code=%d err=%q", name, code, errOut)
 			}
 		}()
@@ -827,7 +827,7 @@ func TestAnEditRefusedByTheLockSucceedsOnceTheLockIsReleased(t *testing.T) {
 	}
 	before := x.read(x.cfg)
 	code, _, errOut := x.run(args...)
-	if code != ExitError || !strings.Contains(errOut, "another kunshi run holds") {
+	if code != ExitError || !strings.Contains(errOut, "kunshi is already running") {
 		t.Errorf("held: code=%d err=%q", code, errOut)
 	}
 	if x.read(x.cfg) != before {
@@ -953,7 +953,7 @@ func TestInteractiveRunsRefuseBeforeAskingWhileAnotherRunHoldsTheLock(t *testing
 		"init":             {"init", "--gentle-ai", x.ga(), "--config", fresh},
 	} {
 		code, out, errOut := x.run(args...)
-		if code != ExitError || !strings.HasPrefix(errOut, name+": ") || !strings.Contains(errOut, "another kunshi run holds") {
+		if code != ExitError || !strings.HasPrefix(errOut, name+": ") || !strings.Contains(errOut, "kunshi is already running") {
 			t.Errorf("%s: code=%d err=%q", name, code, errOut)
 		}
 		if strings.Contains(out, "[Y/n]") || strings.Contains(out, "Name [") {
@@ -1057,7 +1057,7 @@ func TestProfileAddReadsTheConfigOnlyUnderTheLock(t *testing.T) {
 	}
 	for name, cfg := range map[string]string{"missing": x.newCfg(), "garbage": garbage} {
 		code, _, errOut := x.run("profile", "add", "a", "--root", x.home+"/r", "--config", cfg)
-		if code != ExitError || !strings.Contains(errOut, "another kunshi run holds") {
+		if code != ExitError || !strings.Contains(errOut, "kunshi is already running") {
 			t.Errorf("%s: code=%d err=%q", name, code, errOut)
 		}
 	}
@@ -1081,7 +1081,7 @@ func TestDiscoverAndListReadTheConfigOnlyUnderTheLock(t *testing.T) {
 	for _, sub := range []string{"discover", "list"} {
 		for name, cfg := range map[string]string{"valid": x.cfg, "missing": x.newCfg(), "garbage": garbage} {
 			code, out, errOut := x.run("profile", sub, "--config", cfg)
-			if code != ExitError || !strings.Contains(errOut, "profile "+sub+": another kunshi run holds") ||
+			if code != ExitError || !strings.Contains(errOut, "profile "+sub+": kunshi is already running") ||
 				strings.Contains(errOut, "config:") || strings.Contains(errOut, "kunshi init") || out != "" {
 				t.Errorf("%s %s: code=%d out=%q err=%q", sub, name, code, out, errOut)
 			}

@@ -36,9 +36,9 @@ func TestStatusReportsDrift(t *testing.T) {
 	}
 	d := strings.Join(sts[0].Drift, "\n")
 	for _, w := range []string{
-		"CLAUDE.md: block gentle-ai:persona is present but listed in drop_blocks",
-		"settings.json: outputStyle is not Concise",
-		"mcpServers: engram is duplicated by plugin engram@engram",
+		"CLAUDE.md has the instructions \"persona\" again, which you asked to remove; run kunshi sync",
+		"settings.json: the output style is not Concise",
+		"engram is set up twice: on its own and by the plugin engram@engram",
 	} {
 		if !strings.Contains(d, w) {
 			t.Errorf("drift lacks %q:\n%s", w, d)
@@ -57,7 +57,7 @@ func TestStatusMissingFilesAndUnknownProfile(t *testing.T) {
 	x.useConfig(strings.Replace(x.yamlText, x.nrTarget, x.dir+"/nowhere/native-review.md", 1))
 	wr(t, x.workRoot+"/CLAUDE.md", "")
 	sts, _ := Status(x.env, x.cfg, []string{"personal"})
-	if !strings.Contains(strings.Join(sts[0].Drift, "\n"), "native_review: target does not exist") {
+	if !strings.Contains(strings.Join(sts[0].Drift, "\n"), "your review rules file does not exist yet") {
 		t.Errorf("drift=%v", sts[0].Drift)
 	}
 	removeAll(t, x.workRoot+"/CLAUDE.md")
@@ -75,7 +75,7 @@ func TestStatusDetectsHandEditedNativeReview(t *testing.T) {
 	x.syncPersonal()
 	wr(t, x.nrTarget, "hand edited\n")
 	sts, _ := Status(x.env, x.cfg, []string{"personal"})
-	if !strings.Contains(strings.Join(sts[0].Drift, "\n"), "native_review: native-review.md differs from regenerating the last upstream snapshot") {
+	if !strings.Contains(strings.Join(sts[0].Drift, "\n"), "your review rules file is not what kunshi would write now") {
 		t.Errorf("drift=%v", sts[0].Drift)
 	}
 }

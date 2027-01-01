@@ -21,12 +21,13 @@ func (r *rules) Targets() []backup.Target {
 	return []backup.Target{{Path: r.NativeReview.Target}}
 }
 
-// Allowed lists the rule-owned files the leak scan may expect to change.
+// Allowed lists the rule-owned files a restore may write: the target, and the
+// template, which review changes and backs up.
 func (r *rules) Allowed() []string {
 	if r.NativeReview == nil {
 		return nil
 	}
-	return []string{r.NativeReview.Target}
+	return []string{r.NativeReview.Target, r.NativeReview.Template}
 }
 
 // Before regenerates the native-review file from the unfiltered instruction file.
@@ -103,13 +104,13 @@ func (r *rules) Drift(rc agents.RuleCtx) []string {
 	settings, state := settingsPath(rc.Profile), stateJSON(rc.Profile)
 	if style := r.OutputStyle; style != "" {
 		if _, changed, err := PlanOutputStyle(settings, style); err != nil || changed {
-			d = append(d, fmt.Sprintf("settings.json: outputStyle is not %s", style))
+			d = append(d, fmt.Sprintf("settings.json: the output style is not %s", style))
 		}
 	}
 	if r.DropMCPDuplicatedByPlugin {
 		dups, _ := FindMCPDuplicates(settings, state, r.plugins)
 		for _, x := range dups {
-			d = append(d, fmt.Sprintf("mcpServers: %s is duplicated by plugin %s", x.Server, x.Plugin))
+			d = append(d, fmt.Sprintf("%s is set up twice: on its own and by the plugin %s", x.Server, x.Plugin))
 		}
 	}
 	if nr := r.NativeReview; nr != nil {

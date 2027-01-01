@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/diegoazh/kunshi/internal/agents"
@@ -39,6 +40,7 @@ const usageBody = `usage:
   kunshi status [--profile NAME ...] [--config PATH]
   kunshi restore --profile NAME --backup ID [--config PATH]
   kunshi backup prune [--profile NAME ...] [--keep N] [--dry-run] [--yes] [--config PATH]
+  kunshi review [--profile NAME ...] [--config PATH]
   kunshi accept --profile NAME [--config PATH]
   kunshi version
   kunshi help
@@ -62,7 +64,12 @@ commands:
            restored from its backup and the others continue. Prints one line per
            profile and the things you may want to review; --verbose shows every step.
            --dry-run passes gentle-ai's --dry-run, writes nothing and reports what
-           post-rules would do.
+           post-rules would do. It never stops to ask: when there is something to
+           decide, its last line says so.
+  review   answer what sync left to review, one question at a time: arrow keys and
+           Enter, q to quit. Nothing changes until the last answer; then a backup is
+           taken and the answers are applied together. Without a terminal it only
+           lists the questions.
   status   per profile: last sync, post-rule drift in the current files, backups,
            and the optional notices of the last sync.
   restore  put back the files of a backup taken by this tool (hashes verified first).
@@ -105,6 +112,13 @@ type Runtime struct {
 	StdinIsTerminal func() bool
 	// LookPath finds a program in PATH; nil means exec.LookPath.
 	LookPath func(name string) (string, error)
+	// RawMode makes the terminal hand over each key as it is typed and returns
+	// what undoes it. Nil means stdout is not such a terminal.
+	RawMode func() (restore func(), err error)
+	// FlushInput drops what was typed and not read yet; nil does nothing.
+	FlushInput func()
+	// ScreenSize is the terminal's columns and rows; nil or zeros: unknown.
+	ScreenSize func() (cols, rows int)
 }
 
 // DefaultRuntime reads HOME, the state directory and the environment.
@@ -121,6 +135,9 @@ func DefaultRuntime() (Runtime, error) {
 		Env:             engine.Env{Home: home, StateDir: state, Environ: os.Environ()},
 		Stdin:           os.Stdin,
 		StdinIsTerminal: func() bool { return isTerminal(os.Stdin) },
+		RawMode:         rawMode(os.Stdin, os.Stdout),
+		FlushInput:      flushInput(os.Stdin),
+		ScreenSize:      screenSize(os.Stdout),
 		LookPath:        exec.LookPath,
 	}, nil
 }
@@ -223,6 +240,8 @@ var acquireRunLock = runlock.Acquire
 // gentle-ai output and error text come from outside and may carry terminal
 // escape sequences, so this is the one place that neutralises them.
 func Run(ctx context.Context, args []string, rt Runtime, stdout, stderr io.Writer) int {
+	// raw is for the menu of review alone, which cleans its own text.
+	raw := stdout
 	stdout, stderr = safetext.Writer(stdout), safetext.Writer(stderr)
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage())
@@ -246,7 +265,7 @@ func Run(ctx context.Context, args []string, rt Runtime, stdout, stderr io.Write
 		return runProfile(rt, rest, stdout, stderr)
 	case "backup":
 		return runBackup(rt, rest, stdout, stderr)
-	case "sync", "status", "restore", "accept":
+	case "sync", "status", "restore", "accept", "review":
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n\n%s", cmd, usage())
 		return ExitError
@@ -254,7 +273,7 @@ func Run(ctx context.Context, args []string, rt Runtime, stdout, stderr io.Write
 
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	var f cmdFlags
-	fs.Var(&f.profiles, "profile", "profile `NAME` (repeatable for sync and status)")
+	fs.Var(&f.profiles, "profile", "profile `NAME` (repeatable for sync, status and review)")
 	configFlag(fs, rt, &f.config)
 	if cmd == "sync" {
 		fs.BoolVar(&f.verbose, "verbose", false, "show every step of each profile")
@@ -284,6 +303,10 @@ func Run(ctx context.Context, args []string, rt Runtime, stdout, stderr io.Write
 	load := func() bool {
 		var err error
 		if cfg, err = config.Load(f.config, rt.Env.Home); err != nil {
+			if cmd == "review" {
+				printCannot(stderr, err)
+				return false
+			}
 			fmt.Fprintf(stderr, "config: %v\n(see examples/config.yaml in the kunshi repository)\n", err)
 		}
 		return err == nil
@@ -293,14 +316,18 @@ func Run(ctx context.Context, args []string, rt Runtime, stdout, stderr io.Write
 	if !load() {
 		return ExitError
 	}
-	if (cmd == "sync" && !f.dryRun) || cmd == "restore" || cmd == "accept" {
+	if (cmd == "sync" && !f.dryRun) || cmd == "restore" || cmd == "accept" || cmd == "review" {
 		lock, err := acquireRunLock(rt.Env.StateDir)
 		if err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", cmd, err)
 			return ExitError
 		}
 		defer lock.Release()
-		if err := recoverRename(rt, f.config, stdout); err != nil {
+		restoring, id := "", ""
+		if cmd == "restore" {
+			restoring, id = f.profiles[0], f.backup
+		}
+		if err := recoverRuns(rt, f.config, restoring, id, stdout); err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", cmd, err)
 			return ExitError
 		}
@@ -319,6 +346,8 @@ func Run(ctx context.Context, args []string, rt Runtime, stdout, stderr io.Write
 		return runSync(ctx, rt, cfg, f, stdout, stderr)
 	case "status":
 		return runStatus(rt, cfg, f, stdout, stderr)
+	case "review":
+		return runReview(ctx, rt, cfg, f, raw, stdout, stderr)
 	case "restore":
 		return runRestore(rt, cfg, f, stdout, stderr)
 	default:
@@ -333,13 +362,33 @@ func runSync(ctx context.Context, rt Runtime, cfg *config.Config, f cmdFlags, st
 		return ExitError
 	}
 	// A dry run exists to show what would be done, so it shows every step.
-	printReport(stdout, rep, f.dryRun, f.verbose || f.dryRun)
+	if f.dryRun {
+		printReport(stdout, rep, true, true, engine.Found{})
+		return syncExitCode(rep.Results)
+	}
+	found, err := engine.Look(rt.Env, cfg, f.profiles)
+	printReport(stdout, rep, false, f.verbose, found)
+	if err != nil {
+		fmt.Fprintf(stdout, "\nkunshi could not check what there is to review: %v\n", err)
+	}
+	for _, p := range found.Problems {
+		var bad *agents.InputError
+		if errors.As(p.Err, &bad) {
+			fmt.Fprintf(stdout, "\nkunshi could not check what there is to review for the profile %q. There is a problem in %s:\n  %s\n", p.Profile, bad.File, bad.Problem)
+		} else {
+			fmt.Fprintf(stdout, "\nkunshi could not check what there is to review for the profile %q: %v\n", p.Profile, p.Err)
+		}
+	}
+	if len(found.Items) > 0 {
+		fmt.Fprintf(stdout, "\n%s: kunshi review\n", things(len(found.Items)))
+	}
 	return syncExitCode(rep.Results)
 }
 
 // printReport writes the outcome of a sync: by default one line per profile,
 // what failed and what was done about it, and the optional things to review.
-func printReport(w io.Writer, rep *engine.SyncReport, dryRun, verbose bool) {
+// The default output leaves out the notices that pending items ask about.
+func printReport(w io.Writer, rep *engine.SyncReport, dryRun, verbose bool, found engine.Found) {
 	mode := ""
 	if dryRun {
 		mode = " (dry-run)"
@@ -362,7 +411,26 @@ func printReport(w io.Writer, rep *engine.SyncReport, dryRun, verbose bool) {
 	if verbose {
 		fmt.Fprintf(w, "\nsummary: %s\n", strings.Join(summary, ", "))
 	}
+	if !verbose {
+		rep = &engine.SyncReport{Results: unasked(rep.Results, found)}
+	}
 	printNotices(w, rep.Results, verbose)
+}
+
+// unasked returns the results without the notices review will ask about, and
+// without those asking for a look at a part it has nothing to ask about.
+func unasked(results []engine.ProfileResult, found engine.Found) []engine.ProfileResult {
+	out := slices.Clone(results)
+	for i, r := range out {
+		checked := !slices.ContainsFunc(found.Problems, func(p engine.Problem) bool { return p.Profile == r.Name })
+		out[i].Notices = slices.DeleteFunc(slices.Clone(r.Notices), func(n agents.Notice) bool {
+			return n.Kind == agents.NoticeSection && checked || slices.ContainsFunc(found.Items, func(it engine.Item) bool {
+				q := it.Question
+				return slices.Contains(it.Profiles, r.Name) && q.Kind == n.Kind && (q.Subject == n.Subject || n.Kind == agents.NoticeText)
+			})
+		})
+	}
+	return out
 }
 
 // syncExitCode: a skipped profile means the run was interrupted, which is never
@@ -446,21 +514,48 @@ func runStatus(rt Runtime, cfg *config.Config, f cmdFlags, stdout, stderr io.Wri
 		for _, d := range s.Drift {
 			fmt.Fprintf(stdout, "  drift: %s\n", d)
 		}
-		if s.LastSync != nil {
-			lines, omitted := groupNotices(s.LastSync.Notices)
-			for _, l := range lines {
-				fmt.Fprintf(stdout, "  to review (optional): %s\n", l)
-			}
-			if omitted {
-				fmt.Fprintln(stdout, "  (sync --verbose lists every item)")
-			}
-		}
+		printStatusNotes(stdout, rt, cfg, s)
 		fmt.Fprintf(stdout, "  backups: %s\n", orNone(s.Backups))
 		for _, id := range s.Unfinished {
 			fmt.Fprintf(stdout, "  backup %s is from a run that did not finish; restore it with kunshi restore --profile %s --backup %s if the profile looks wrong\n", id, s.Name, id)
 		}
 	}
 	return code
+}
+
+// printStatusNotes says what there is to decide for the profile and lists the
+// messages of its last sync that ask nothing.
+func printStatusNotes(w io.Writer, rt Runtime, cfg *config.Config, s engine.ProfileStatus) {
+	if engine.ReviewInterrupted(rt.Env) {
+		fmt.Fprintln(w, "  a review was interrupted while saving your answers; run kunshi review or kunshi sync to finish it")
+	}
+	found, err := engine.Look(rt.Env, cfg, []string{s.Name})
+	if err != nil {
+		fmt.Fprintf(w, "  kunshi could not check what there is to review: %v\n", err)
+	}
+	for _, p := range found.Problems {
+		var bad *agents.InputError
+		if errors.As(p.Err, &bad) {
+			fmt.Fprintf(w, "  kunshi could not check what there is to review. There is a problem in %s: %s\n", bad.File, bad.Problem)
+		} else {
+			fmt.Fprintf(w, "  kunshi could not check what there is to review: %v\n", p.Err)
+		}
+	}
+	items := found.Items
+	if len(items) > 0 {
+		fmt.Fprintf(w, "  %s: kunshi review\n", things(len(items)))
+	}
+	if s.LastSync == nil {
+		return
+	}
+	rest := unasked([]engine.ProfileResult{{Name: s.Name, Notices: s.LastSync.Notices}}, found)
+	lines, omitted := groupNotices(rest[0].Notices)
+	for _, l := range lines {
+		fmt.Fprintf(w, "  note: %s\n", l)
+	}
+	if omitted {
+		fmt.Fprintln(w, "  (sync --verbose lists every item)")
+	}
 }
 
 func orNone(l []string) string {

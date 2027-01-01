@@ -140,6 +140,9 @@ func Accept(env Env, cfgPath, name string) (ProfileResult, error) {
 	}
 	res.Status = StatusOK
 	res.Notices = append(notices, vout.Notices...)
+	if err := seenRefused(env, pa); err != nil {
+		say("warning: the refused entries could not be recorded as seen (%s)", failureReason(err))
+	}
 	finishNotices(&res)
 	updateLastSync(env, name, res)
 	unmarkBackup(env, name, m.ID, say)

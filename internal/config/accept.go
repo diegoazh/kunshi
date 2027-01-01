@@ -12,11 +12,12 @@ import (
 	"github.com/diegoazh/kunshi/internal/yamledit"
 )
 
-// Acceptance is what `kunshi accept` records after the user has
-// reviewed upstream changes to the instruction file.
+// Acceptance is what `kunshi accept` and `kunshi review` record after the user
+// has reviewed upstream changes to the instruction file.
 type Acceptance struct {
 	KeepBlocks   []string // appended to instruction_file.keep_blocks
 	AcceptedText []string // appended to instruction_file.accepted_text
+	DropBlocks   []string // appended to instruction_file.drop_blocks
 }
 
 // Accept edits the config file in place through the yaml.v3 Node API, so
@@ -27,37 +28,72 @@ type Acceptance struct {
 // error the file is untouched. The edited document is checked with the real
 // home, as Load does, so a "~/" root stays absolute on every OS.
 func Accept(path, home, profile, alias string, a Acceptance, extra func(postRules *yaml.Node) error) error {
-	return editFile(path, home, func(top *yaml.Node) (bool, error) {
-		prof := findProfile(top, profile)
-		if prof == nil {
-			return false, fmt.Errorf("profile %q not found in %s", profile, path)
+	d := Decision{Profile: profile, Alias: alias, Acceptance: a}
+	if extra != nil {
+		d.Extra = append(d.Extra, extra)
+	}
+	return Record(path, home, []Decision{d})
+}
+
+// Decision is what one profile's config records about upstream changes.
+type Decision struct {
+	Profile, Alias string
+	Acceptance
+	// Extra edit the profile's post_rules node for agent-specific rules.
+	Extra []func(postRules *yaml.Node) error
+}
+
+// Record writes several decisions with one edit of the file, as Accept does:
+// all of them are written or none.
+func Record(path, home string, decisions []Decision) error {
+	return editFile(path, home, recording(path, decisions))
+}
+
+// Prepare is Record without the write: it returns the validated new content of
+// the config and whether there is anything to change.
+func Prepare(path, home string, decisions []Decision) ([]byte, bool, error) {
+	return prepareEdit(path, home, recording(path, decisions))
+}
+
+func recording(path string, decisions []Decision) func(top *yaml.Node) (bool, error) {
+	return func(top *yaml.Node) (bool, error) {
+		changed := false
+		for _, d := range decisions {
+			prof := findProfile(top, d.Profile)
+			if prof == nil {
+				return false, fmt.Errorf("profile %q not found in %s", d.Profile, path)
+			}
+			generic := len(d.KeepBlocks) + len(d.DropBlocks) + len(d.AcceptedText)
+			if generic == 0 && len(d.Extra) == 0 {
+				continue
+			}
+			changed = true
+			rules := yamledit.Child(prof, "post_rules", false)
+			if generic > 0 {
+				cm := yamledit.Child(rules, "instruction_file", false)
+				if cm == nil && d.Alias != "" {
+					cm = yamledit.Child(rules, d.Alias, false)
+				}
+				if cm == nil {
+					return false, fmt.Errorf("profile %q has no instruction_file rule", d.Profile)
+				}
+				for _, l := range []struct {
+					key   string
+					items []string
+				}{{"keep_blocks", d.KeepBlocks}, {"drop_blocks", d.DropBlocks}, {"accepted_text", d.AcceptedText}} {
+					if len(l.items) > 0 {
+						yamledit.AppendUnique(yamledit.Child(cm, l.key, true), l.items)
+					}
+				}
+			}
+			for _, extra := range d.Extra {
+				if err := extra(rules); err != nil {
+					return false, fmt.Errorf("profile %q: %w", d.Profile, err)
+				}
+			}
 		}
-		if len(a.KeepBlocks)+len(a.AcceptedText) == 0 && extra == nil {
-			return false, nil
-		}
-		rules := yamledit.Child(prof, "post_rules", false)
-		if len(a.KeepBlocks)+len(a.AcceptedText) > 0 {
-			cm := yamledit.Child(rules, "instruction_file", false)
-			if cm == nil && alias != "" {
-				cm = yamledit.Child(rules, alias, false)
-			}
-			if cm == nil {
-				return false, fmt.Errorf("profile %q has no instruction_file rule", profile)
-			}
-			if len(a.KeepBlocks) > 0 {
-				yamledit.AppendUnique(yamledit.Child(cm, "keep_blocks", true), a.KeepBlocks)
-			}
-			if len(a.AcceptedText) > 0 {
-				yamledit.AppendUnique(yamledit.Child(cm, "accepted_text", true), a.AcceptedText)
-			}
-		}
-		if extra != nil {
-			if err := extra(rules); err != nil {
-				return false, fmt.Errorf("profile %q: %w", profile, err)
-			}
-		}
-		return true, nil
-	})
+		return changed, nil
+	}
 }
 
 // editFile is the shared way to change the user's config in place: it reads

@@ -21,12 +21,27 @@ func recoverRename(rt Runtime, cfgPath string, stdout io.Writer) error {
 	return err
 }
 
-// lockedChange is locked for a command that changes the profiles: it recovers
-// an interrupted rename first.
+// recoverRuns finishes what a run that was cut short left, a rename first and
+// then a review. The caller holds the run lock.
+func recoverRuns(rt Runtime, cfgPath, restoring, id string, stdout io.Writer) error {
+	if err := recoverRename(rt, cfgPath, stdout); err != nil {
+		return err
+	}
+	for _, n := range engine.FinishReview(rt.Env, restoring, id) {
+		fmt.Fprintln(stdout, n)
+	}
+	return nil
+}
+
+// lockedChange is locked for a command that changes the profiles: nothing left
+// by an earlier run may still be waiting when it does.
 func lockedChange(rt Runtime, cfgPath string, stdout io.Writer, fn func() error) error {
 	return locked(rt, func() error {
-		if err := recoverRename(rt, cfgPath, stdout); err != nil {
+		if err := recoverRuns(rt, cfgPath, "", "", stdout); err != nil {
 			return err
+		}
+		if engine.ReviewInterrupted(rt.Env) {
+			return errors.New("an interrupted review has to be finished first; fix what was said above and try again")
 		}
 		return fn()
 	})

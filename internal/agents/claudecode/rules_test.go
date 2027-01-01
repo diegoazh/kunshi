@@ -87,7 +87,7 @@ func TestAfterMCPGuardRemovesPluginDuplicates(t *testing.T) {
 	if out, _ := x.rules.After(plan); !strings.Contains(strings.Join(out.Lines, "\n"), "mcp_guard: would remove engram") || !strings.Contains(x.read(x.claudeJSON), "engram") {
 		t.Errorf("plan: %v", out)
 	}
-	if d := x.rules.Drift(x.ctx("")); len(d) != 1 || !strings.Contains(d[0], "mcpServers: engram is duplicated by plugin engram@engram") {
+	if d := x.rules.Drift(x.ctx("")); len(d) != 1 || !strings.Contains(d[0], "engram is set up twice: on its own and by the plugin engram@engram") {
 		t.Errorf("drift=%v", d)
 	}
 	if out, err := x.rules.After(x.ctx("")); err != nil || !strings.Contains(strings.Join(out.Lines, "\n"), "mcp_guard: removed engram") || strings.Contains(x.read(x.claudeJSON), `"engram"`) {
@@ -120,7 +120,7 @@ func TestDriftReportsOutputStyleAndNativeReviewTarget(t *testing.T) {
 	x := newRfx(t, "")
 	x.write(x.settings, `{"outputStyle":"Other"}`)
 	d := strings.Join(x.rules.Drift(x.ctx("")), "\n")
-	if !strings.Contains(d, "outputStyle is not Concise") || !strings.Contains(d, "native_review: target does not exist") {
+	if !strings.Contains(d, "the output style is not Concise") || !strings.Contains(d, "your review rules file does not exist yet") {
 		t.Errorf("drift=%s", d)
 	}
 }
@@ -271,17 +271,17 @@ func TestNativeDriftComparesWithTheLastSnapshot(t *testing.T) {
 	if _, err := x.rules.Before(x.ctx(unf)); err != nil {
 		t.Fatal(err)
 	}
-	if d := x.rules.Drift(x.ctx("")); strings.Contains(strings.Join(d, "\n"), "native_review") {
+	if d := x.rules.Drift(x.ctx("")); strings.Contains(strings.Join(d, "\n"), "review rules") {
 		t.Errorf("no drift expected: %v", d)
 	}
 	x.write(x.target, "hand edited\n")
-	if d := strings.Join(x.rules.Drift(x.ctx("")), "\n"); !strings.Contains(d, "native-review.md differs from regenerating the last upstream snapshot") {
+	if d := strings.Join(x.rules.Drift(x.ctx("")), "\n"); !strings.Contains(d, "your review rules file is not what kunshi would write now") {
 		t.Errorf("drift=%s", d)
 	}
 	if err := os.Remove(x.tmpl); err != nil {
 		t.Fatal(err)
 	}
-	if d := strings.Join(x.rules.Drift(x.ctx("")), "\n"); !strings.Contains(d, "native_review: template is unreadable") {
+	if d := strings.Join(x.rules.Drift(x.ctx("")), "\n"); !strings.Contains(d, "your wording of the review rules cannot be read") {
 		t.Errorf("drift=%s", d)
 	}
 	if err := os.RemoveAll(x.state); err != nil {
@@ -373,5 +373,27 @@ func TestNativeReviewCreatesAMissingParentDirectoryPrivately(t *testing.T) {
 	}
 	if st, _ := os.Stat(x.root); st.Mode().Perm() != 0o755 {
 		t.Errorf("an existing directory must not change: %v", st.Mode().Perm())
+	}
+}
+
+// Object key order says nothing about a settings value; array order does.
+func TestVerifyIgnoresKeyOrderButNotARealSettingsChange(t *testing.T) {
+	x := newRfx(t, "output_style: X")
+	x.write(x.claudeJSON, stateWithEngram)
+	x.write(x.settings, `{"hooks":{"a":1,"b":{"c":1,"d":2}},"permissions":{"allow":["x","y"]},"enabledPlugins":{"p":true}}`)
+	m, err := backup.Create(x.state, "personal", time.Unix(0, 0), []backup.Target{{Path: x.settings}}, "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc := x.ctx("")
+	rc.Manifest = m
+	x.write(x.settings, `{ "enabledPlugins": {"p": true}, "permissions": {"allow": ["x", "y"]}, "hooks": {"b": {"d": 2, "c": 1}, "a": 1} }`)
+	if out, err := x.rules.Verify(rc); err != nil || len(out.Notices) != 0 {
+		t.Errorf("reordered keys: notices=%v err=%v", out.Notices, err)
+	}
+	x.write(x.settings, `{"hooks":{"a":1,"b":{"c":1,"d":3}},"permissions":{"allow":["y","x"]},"enabledPlugins":{"p":true}}`)
+	out, err := x.rules.Verify(rc)
+	if err != nil || len(out.Notices) != 2 || out.Notices[0].Subject != "hooks" || out.Notices[1].Subject != "permissions" {
+		t.Errorf("real change: notices=%v err=%v", out.Notices, err)
 	}
 }

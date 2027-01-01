@@ -241,11 +241,15 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 	// Warnings are only lines until the end, where they become notices too.
 	defer func() { finishNotices(&res) }()
 	var m *backup.Manifest
+	var refusedBefore map[string]string
 	backupLine := -1
 	warned := false
 	ran := false
 	var topBefore map[string]bool
+	// What a sync does not detect again stays on record until it is answered.
+	previous := readLastSync(s.env, p.Name)
 	record := func(r ProfileResult) {
+		r.Notices = append(slices.Clone(r.Notices), carried(s.env, pa, previous, r.Notices)...)
 		if err := s.recordLastSync(p.Name, r); err != nil && !warned {
 			warned = true
 			say("warning: the last-sync record of this profile could not be written (%s: %s); status may show an older result", lastSyncPath(s.env, p.Name), failureReason(err))
@@ -270,6 +274,9 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 			}
 		}
 		if !s.dryRun {
+			// A rollback does not put a refused entry back, so what the run did
+			// to it is asked about even now.
+			res.Notices = append(res.Notices, refusedChanged(s.env, pa, refusedBefore)...)
 			finishNotices(&res)
 			record(res)
 		}
@@ -281,7 +288,7 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 	if !s.dryRun {
 		// A record that still says in_progress is a sync that did not finish.
 		// This sync replaces it, and with it the id of the backup that one took.
-		if prev := readLastSync(s.env, p.Name); prev != nil && prev.Status == StatusRunning {
+		if prev := previous; prev != nil && prev.Status == StatusRunning {
 			if prev.BackupID != "" {
 				say("previous sync of this profile did not finish (its last-sync record said in_progress); the backup recorded for it is %s", prev.BackupID)
 			} else {
@@ -347,6 +354,9 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 	var watched map[string]map[string]bool
 	if ex != nil {
 		watched = snapshotWatched(ex.layout.Watch)
+	}
+	if !s.dryRun {
+		refusedBefore = refusedNow(s.env, pa)
 	}
 	ran = true
 	out, err := runGentleAI(ctx, opts)
@@ -476,6 +486,7 @@ func (s *syncer) profile(ctx context.Context, p config.Profile) (res ProfileResu
 		return res
 	}
 	res.Status = StatusOK
+	res.Notices = append(res.Notices, refusedChanged(s.env, pa, refusedBefore)...)
 	finishNotices(&res)
 	record(res)
 	// The sync reached its end (a backup an unchanged sync removed has
@@ -850,7 +861,8 @@ func updateLastSync(env Env, name string, res ProfileResult) {
 		return
 	}
 	rec.Status = res.Status
-	kept := slices.DeleteFunc(rec.Notices, func(n agents.Notice) bool { return rulesNotice(n.Kind) })
+	// Accepting records everything as seen, the new entries included.
+	kept := slices.DeleteFunc(rec.Notices, func(n agents.Notice) bool { return rulesNotice(n.Kind) || n.Kind == agents.NoticeNewEntry })
 	rec.Notices = append(kept, res.Notices...)
 	if out, err := json.MarshalIndent(rec, "", "  "); err == nil {
 		_ = fsutil.WriteFileAtomic(lastSyncPath(env, name), out, 0o600)
@@ -860,7 +872,7 @@ func updateLastSync(env Env, name string, res ProfileResult) {
 // rulesNotice reports whether the post-rules produce notices of this kind.
 func rulesNotice(kind string) bool {
 	switch kind {
-	case agents.NoticeBlock, agents.NoticeText, agents.NoticeMissingBlock, agents.NoticeNativeReview, agents.NoticeSection, agents.NoticeHeading:
+	case agents.NoticeBlock, agents.NoticeText, agents.NoticeMissingBlock, agents.NoticeNativeReview, agents.NoticeSection, agents.NoticeHeading, agents.NoticeRemoved:
 		return true
 	}
 	return false

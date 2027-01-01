@@ -1,6 +1,8 @@
 # Backups and restore
 
-Backups are what make a failed sync of a Gentle AI™ profile recoverable. Read this page before relying on `restore`.
+Backups are what make a failed sync of a Gentle AI™ profile recoverable. Read this page before relying on `restore`. A restore puts files back; it does not undo answers recorded by `kunshi review` or `kunshi accept`. A `review` backup also holds your review-rules template: if other profiles share it, restoring one profile's backup puts it back for them too.
+
+If a `review` was cut short while saving (killed, power loss), do not restore by hand: the next command that changes something finishes saving your answers, or takes them back if they were not yet recorded and a file was changed in between. Restoring the backup that review took also takes its answers back.
 
 ## What a backup holds
 

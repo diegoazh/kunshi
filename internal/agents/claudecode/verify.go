@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 
 	"github.com/diegoazh/kunshi/internal/agents"
 	"github.com/diegoazh/kunshi/internal/jsonedit"
@@ -31,7 +32,7 @@ func (r *rules) Verify(rc agents.RuleCtx) (agents.Outcome, error) {
 		for _, k := range guardedKeys {
 			a, aok, _ := jsonedit.Get(old, k)
 			b, bok, _ := jsonedit.Get(settings, k)
-			if aok != bok || !bytes.Equal(compact(a), compact(b)) {
+			if aok != bok || !sameValue(a, b) {
 				out.Notices = append(out.Notices, agents.Notice{Kind: agents.NoticeSetting, Subject: k, Text: fmt.Sprintf("settings.json %s was changed by gentle-ai", k)})
 			}
 		}
@@ -54,10 +55,15 @@ func readJSON(path string) ([]byte, error) {
 	return data, nil
 }
 
-func compact(b []byte) []byte {
-	var buf bytes.Buffer
-	if err := json.Compact(&buf, b); err != nil {
-		return b
+// sameValue compares two JSON values by what they say: object key order and
+// layout are ignored, array order and the spelling of numbers are kept.
+func sameValue(a, b []byte) bool {
+	decode := func(data []byte) (v any, ok bool) {
+		d := json.NewDecoder(bytes.NewReader(data))
+		d.UseNumber()
+		return v, len(data) == 0 || d.Decode(&v) == nil
 	}
-	return buf.Bytes()
+	x, xok := decode(a)
+	y, yok := decode(b)
+	return xok && yok && reflect.DeepEqual(x, y)
 }
