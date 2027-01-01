@@ -352,7 +352,7 @@ func TestBackupPruneFailsWhileAnotherRunHoldsTheLock(t *testing.T) {
 	defer lock.Release()
 	before := x.read(x.cfg)
 	code, _, errOut := x.run("backup", "prune", "--keep", "1", "--yes", "--config", x.cfg)
-	if code != ExitError || !strings.Contains(errOut, "another kunshi run holds") {
+	if code != ExitError || !strings.Contains(errOut, "kunshi is already running") {
 		t.Errorf("code=%d err=%q", code, errOut)
 	}
 	if len(x.remaining("personal")) != 4 || x.read(x.cfg) != before {
@@ -370,7 +370,7 @@ func TestBackupPruneDryRunRunsWhileAnotherRunHoldsTheLock(t *testing.T) {
 	defer lock.Release()
 	before := x.read(x.cfg)
 	code, out, errOut := x.run("backup", "prune", "--keep", "1", "--dry-run", "--config", x.cfg)
-	if code != ExitOK || strings.Contains(errOut, "another kunshi run holds") {
+	if code != ExitOK || strings.Contains(errOut, "kunshi is already running") {
 		t.Fatalf("code=%d err=%q", code, errOut)
 	}
 	has(t, "dry-run", out, "delete", "would add backups settings", "dry-run: nothing was deleted")

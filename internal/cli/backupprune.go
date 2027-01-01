@@ -113,7 +113,7 @@ func runBackupPrune(rt Runtime, rest []string, stdout, stderr io.Writer) int {
 			return ExitError
 		}
 		defer lock.Release()
-		if err := recoverRename(rt, cfgPath, stdout); err != nil {
+		if err := recoverRuns(rt, cfgPath, "", "", stdout); err != nil {
 			fmt.Fprintf(stderr, "backup prune: %v\n", err)
 			return ExitError
 		}

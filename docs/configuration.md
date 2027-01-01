@@ -63,12 +63,12 @@ Setting a Claude-only key on another agent is a validation error.
 
 ## What the rules do not mention
 
-A sync only removes what you asked it to remove. Anything else stays, and is listed after the run under `To review (optional)`:
+A sync only removes what you asked it to remove. Anything else stays, and can be decided with `kunshi review`:
 
 - **Instruction file.** A marker block in neither `keep_blocks` nor `drop_blocks`, and new text outside any block, stay in the file. A profile without an `instruction_file` rule gets no such notices.
 - **native_review.** Each heading the template imports is looked for in the `source_block` first, then in the Markdown files under `<root>/gentle-ai/`. When all are found and no forbidden phrase appears, the file is regenerated; otherwise your existing file is left exactly as it is and the notice says why. A change in the upstream text of an adapted section, or a new upstream heading, is a notice only.
 
-None of this fails a sync. `kunshi accept --profile NAME` records your decision so the notice stops; see [Commands](/commands#accept).
+None of this fails a sync. `kunshi review` asks about it one item at a time ([Commands](/commands#review)); `kunshi accept --profile NAME` records everything as seen ([Commands](/commands#accept)).
 
 ## New top-level entries
 

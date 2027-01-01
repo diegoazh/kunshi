@@ -49,7 +49,9 @@ kunshi sync
 
 ## 3. Read the result
 
-The report has one line per profile, followed by a `To review (optional)` list when there is something to look at. The exit code tells you what to do:
+The report has one line per profile, followed, when there is something to decide, by one line such as `3 things to review: kunshi review`. The exit code tells you what to do:
+
+To answer, run `kunshi review`. It shows one change at a time, and you pick an answer with the arrow keys and Enter. Nothing changes until you answer the last one, and `q` quits without changing anything. You do not have to edit any file. See [Commands](/commands#review).
 
 | Exit code | Meaning | Do |
 | --- | --- | --- |

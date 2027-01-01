@@ -33,7 +33,11 @@ type fx struct {
 	stdinReader    io.Reader // when set, stdin comes from here instead
 	tty            bool      // whether stdin is a terminal
 	onPath         string    // what LookPath finds for gentle-ai ("" for nothing)
+	raw            *rawState // when set, stdout is a terminal that can read keys
+	flush          func()    // drops what was typed before a question
 }
+
+type rawState struct{ entered, restored int }
 
 func newFx(t *testing.T) *fx {
 	t.Helper()
@@ -79,6 +83,13 @@ func (x *fx) run(args ...string) (int, string, string) {
 		rt.Stdin = x.stdinReader
 	}
 	rt.StdinIsTerminal = func() bool { return x.tty }
+	if state := x.raw; state != nil {
+		rt.RawMode = func() (func(), error) {
+			state.entered++
+			return func() { state.restored++ }, nil
+		}
+	}
+	rt.FlushInput = x.flush
 	rt.LookPath = func(name string) (string, error) {
 		if x.onPath == "" {
 			return "", exec.ErrNotFound
@@ -166,25 +177,25 @@ func TestSyncNoticesAreOptionalAndAcceptStopsThem(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code=%d\n%s", code, out)
 	}
-	for _, w := range []string{"personal: ok\n", "\nTo review (optional):\n  personal:\n    - ", `"gentle-ai:new"`} {
+	for _, w := range []string{"personal: ok\n", "\n1 thing to review: kunshi review\n"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("output lacks %q:\n%s", w, out)
 		}
 	}
-	for _, w := range []string{"backup ", "verify: ok", "summary:", "== personal =="} {
+	for _, w := range []string{"backup ", "verify: ok", "summary:", "== personal ==", "gentle-ai:new"} {
 		if strings.Contains(out, w) {
 			t.Errorf("short output must not show %q:\n%s", w, out)
 		}
 	}
 	code, out, _ = x.run("status", "--config", x.cfg)
-	if code != 0 || !strings.Contains(out, "to review (optional): ") {
+	if code != 0 || !strings.Contains(out, " to review: kunshi review") {
 		t.Errorf("status: code=%d\n%s", code, out)
 	}
 	code, out, errw := x.run("accept", "--profile", "personal", "--config", x.cfg)
 	if code != 0 || !strings.Contains(out, "accepted: instruction_file keep_blocks += gentle-ai:new") {
 		t.Fatalf("accept: code=%d\n%s\n%s", code, out, errw)
 	}
-	if code, out, _ := x.run("sync", "--config", x.cfg); code != 0 || strings.Contains(out, "To review") {
+	if code, out, _ := x.run("sync", "--config", x.cfg); code != 0 || strings.Contains(out, "to review") {
 		t.Fatalf("after accept: code=%d\n%s", code, out)
 	}
 }
@@ -241,7 +252,7 @@ func TestStatusAndRestore(t *testing.T) {
 	}
 	// Drift is reported and exits 2.
 	os.WriteFile(x.home+"/.claude/CLAUDE.md", []byte(claudeMD), 0o644)
-	if code, out, _ := x.run("status", "--config", x.cfg); code != 2 || !strings.Contains(out, "drift: CLAUDE.md: block gentle-ai:persona is present") {
+	if code, out, _ := x.run("status", "--config", x.cfg); code != 2 || !strings.Contains(out, `drift: CLAUDE.md has the instructions "persona" again`) {
 		t.Errorf("drift: %d\n%s", code, out)
 	}
 }
@@ -309,7 +320,7 @@ func TestConcurrentRunFailsFastWithLockMessage(t *testing.T) {
 	defer l.Release()
 	for _, args := range [][]string{{"sync"}, {"accept", "--profile", "personal"}, {"restore", "--profile", "personal", "--backup", "x"}} {
 		code, _, errw := x.run(append(args, "--config", x.cfg)...)
-		if code != 1 || !strings.Contains(errw, "another kunshi run") {
+		if code != 1 || !strings.Contains(errw, "kunshi is already running") {
 			t.Errorf("%v: %d %q", args, code, errw)
 		}
 	}

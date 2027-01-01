@@ -1,8 +1,25 @@
 # FAQ and troubleshooting
 
-## What is "To review (optional)"?
+## What does "3 things to review: kunshi review" mean?
 
-Things a sync accepted and you may want to look at: a new instruction-file block, new text, a new upstream heading, a new folder. The profile is `ok` and nothing is required of you. Run `kunshi accept --profile NAME` to stop the notices about blocks, text and headings. To remove a block instead, add it to `drop_blocks` and sync again. `status` exits 2 only for drift or a last sync that failed or never finished.
+The update worked, and it changed or added something you may want a say in. Run `kunshi review` and answer each question with the arrow keys and Enter. You do not have to edit any file, and you can ignore it: your profiles keep working.
+
+## I answered "No". Will it ask again?
+
+Not for the same change. If gentle-ai changes that text, file or folder again, you are asked again.
+
+## Can I undo my answers?
+
+`review` takes a backup before it applies anything and prints its ID. `kunshi restore --profile NAME --backup ID` puts the files back, including your review-rules template. It does not undo what was recorded in your config file, so you are not asked again. To be asked again by hand:
+
+- For a marked section, loose lines or a review-rules part you refused, delete the entry from `keep_blocks`, `drop_blocks`, `accepted_text` or `ignored_upstream_sections`, then run `kunshi sync`.
+- For a part you had rewritten, put the previous `upstream_sha256` value back in its `adapted_sections` entry. Deleting the entry does not bring the same question back: kunshi stops tracking your text, and asks about the part as a new one, which it will not add next to yours. `review` does not keep the previous value for you, so copy your config file before answering if you may want this.
+
+If several profiles share a review-rules template, restoring one profile's `review` backup also puts that shared template back for all of them.
+
+## What is under "Notes"?
+
+Messages with nothing to answer, such as a warning or a setting that was changed. The profile is `ok` and nothing is required of you. `status` exits 2 only for drift or a last sync that failed or never finished.
 
 ## My dry run says `FAILED: CLAUDE.md: ... no such file`
 
@@ -22,9 +39,9 @@ Stock gentle-ai 5.3.0 refuses to read a symlinked instruction file or Claude Cod
 
 A sync records itself as in progress before a profile changes, so a kill or power cut leaves that record. It cannot tell an interrupted sync from one still running: check for a running process before restoring.
 
-## A second run says another run holds the lock
+## A command says kunshi is already running
 
-`sync`, `restore` and `accept` run one at a time. The message names the holder's pid. The lock is released by the kernel on exit, so a leftover `run.lock` file is never stale.
+`sync`, `review`, `restore` and `accept` run one at a time, and a `review` waiting for your answers counts: finish or quit it. The message names the pid of the running one. The lock is released by the kernel on exit, so a leftover `run.lock` file is never stale.
 
 ## A temporary home is still there on Windows
 

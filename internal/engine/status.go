@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/diegoazh/kunshi/internal/backup"
 	"github.com/diegoazh/kunshi/internal/config"
@@ -77,7 +78,7 @@ func drift(env Env, cfg *config.Config, p config.Profile, last *LastSync) []stri
 					switch {
 					case n.Name == "":
 					case slices.Contains(cm.DropBlocks, n.Name):
-						add("%s: block %s is present but listed in drop_blocks", name, n.Name)
+						add("%s has the instructions %q again, which you asked to remove; run kunshi sync", name, strings.TrimPrefix(n.Name, "gentle-ai:"))
 					}
 					walk(n.Children)
 				}

@@ -14,7 +14,7 @@ func TestSecondAcquireFailsFastAndReleaseAllowsAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = Acquire(dir)
-	if err == nil || !strings.Contains(err.Error(), "another kunshi run") || !strings.Contains(err.Error(), "pid") {
+	if err == nil || !strings.Contains(err.Error(), "kunshi is already running") || !strings.Contains(err.Error(), "pid") {
 		t.Fatalf("err=%v", err)
 	}
 	l.Release()

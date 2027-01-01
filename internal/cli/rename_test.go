@@ -87,7 +87,7 @@ func TestProfileRenameErrors(t *testing.T) {
 	}
 	defer l.Release()
 	before := x.read(x.cfg)
-	if code, _, errOut := x.run("profile", "rename", "personal", "main", "--config", x.cfg); code != ExitError || !strings.Contains(errOut, "another kunshi run") {
+	if code, _, errOut := x.run("profile", "rename", "personal", "main", "--config", x.cfg); code != ExitError || !strings.Contains(errOut, "kunshi is already running") {
 		t.Errorf("code=%d err=%q", code, errOut)
 	}
 	if x.read(x.cfg) != before {
@@ -383,7 +383,7 @@ func TestABadConfigIsReportedBeforeAHeldLock(t *testing.T) {
 	for _, cfg := range []string{x.newCfg(), invalid} {
 		for _, args := range [][]string{{"sync"}, {"restore", "--profile", "personal", "--backup", "x"}, {"accept", "--profile", "personal"}} {
 			code, _, errOut := x.run(append(args, "--config", cfg)...)
-			if code != ExitError || !strings.HasPrefix(errOut, "config: ") || strings.Contains(errOut, "another kunshi run") {
+			if code != ExitError || !strings.HasPrefix(errOut, "config: ") || strings.Contains(errOut, "kunshi is already running") {
 				t.Errorf("%v %s: code=%d err=%q", args, filepath.Base(cfg), code, errOut)
 			}
 		}

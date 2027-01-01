@@ -27,12 +27,12 @@ func TestNoticesAreOneLinePerKindAndAdaptedSectionsComeFirst(t *testing.T) {
 	printNotices(&short, res, false)
 	printNotices(&verbose, res, true)
 	want := `
-To review (optional):
+Notes:
   main:
-    - native_review: 4 sections you adapted need a look, your text is kept: "Entry rule", "Other rule", "Third rule", "Fourth rule"
-    - native_review: 4 new sections in gentle-ai's text are not in your template
-    - instruction_file: 3 blocks in neither keep_blocks nor drop_blocks are kept: "gentle-ai:a", "gentle-ai:b", "gentle-ai:c"
-    - full text about mine
+    - 4 parts of your review rules, in your own words, need a look; yours are kept: "Entry rule", "Other rule", "Third rule", "Fourth rule"
+    - gentle-ai added 4 new parts to its review rules
+    - gentle-ai added 3 sets of instructions to your instructions file: "a", "b", "c"
+    - the instructions called "mine", which you asked to keep, are no longer in your instructions file
     - full text about w1
     - full text about w2
   (sync --verbose lists every item)
@@ -51,9 +51,9 @@ To review (optional):
 
 func TestEveryKindOfNoticeHasASummary(t *testing.T) {
 	for kind, want := range map[string]string{
-		agents.NoticeHeading: "new sections", agents.NoticeBlock: "blocks", agents.NoticeMissingBlock: "keep_blocks entries",
+		agents.NoticeHeading: "new parts", agents.NoticeBlock: "sets of instructions", agents.NoticeMissingBlock: "asked to keep",
 		agents.NoticeOutsideFile: "outside the profile", agents.NoticeTempPath: "temporary paths",
-		agents.NoticeLinked: "linked", agents.NoticeSetting: "settings", agents.NoticeText: "instruction_text",
+		agents.NoticeLinked: "linked", agents.NoticeSetting: "settings",
 	} {
 		var out bytes.Buffer
 		printNotices(&out, []engine.ProfileResult{{Name: "p", Notices: many(kind, "1", "2", "3", "4")}}, false)

@@ -29,6 +29,9 @@ func LinkTarget(path string) (string, bool) {
 // A path that is a symlink is refused with ErrSymlink: callers decide whether
 // to skip it (post-rules) or to use WriteFileKeepLink (the user's own config).
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	if BeforeWrite != nil {
+		BeforeWrite(path)
+	}
 	if _, ok := LinkTarget(path); ok {
 		return fmt.Errorf("%s: %w", path, ErrSymlink)
 	}
@@ -47,6 +50,10 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	}
 	return Rename(tmp.Name(), path)
 }
+
+// BeforeWrite, when a test sets it, runs before every atomic write, so a run
+// can be cut short at each one.
+var BeforeWrite func(path string)
 
 // WriteFileKeepLink is WriteFileAtomic for a file the user asked to edit: if
 // path is a symlink the real file it leads to is updated and the link stays.

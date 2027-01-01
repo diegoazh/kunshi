@@ -171,9 +171,13 @@ const (
 	NoticeNativeReview = "native_review"
 	NoticeSection      = "native_review_section"
 	NoticeHeading      = "native_review_heading"
-	NoticeNewEntry     = "new_entry"
-	NoticeNotBackedUp  = "not_backed_up"
-	NoticeLinked       = "linked"
-	NoticeSetting      = "setting_changed"
-	NoticeWarning      = "warning"
+	// NoticeRemoved is a copied part gentle-ai no longer has.
+	NoticeRemoved = "native_review_removed"
+	// NoticeNote is something review says and asks nothing about.
+	NoticeNote        = "note"
+	NoticeNewEntry    = "new_entry"
+	NoticeNotBackedUp = "not_backed_up"
+	NoticeLinked      = "linked"
+	NoticeSetting     = "setting_changed"
+	NoticeWarning     = "warning"
 )
