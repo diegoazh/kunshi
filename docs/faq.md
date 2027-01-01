@@ -55,6 +55,10 @@ Windows cannot delete what a process still holds. Removal retries for about six 
 
 Those two were tested. It may work with others, since the tool runs the stock binary, but nothing else has been checked, including the latest release v5.3.1.
 
+## Can I use it with an AI assistant?
+
+Yes: give your assistant [llms.txt](https://diegoazh.github.io/kunshi/llms.txt), a short guide to kunshi with links to these pages.
+
 ## Is this official?
 
 No. kunshi is an independent community tool. It is not affiliated with, endorsed by, or supported by Gentle AI or its maintainers. Gentle AI™ is a trademark of Alan Buscaglia.

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "kunshi",
+  "description": "CLI that runs the stock `gentle-ai sync` once for each Claude Code, Codex or OpenCode profile on one machine, with a backup before changes, automatic rollback of a failed profile, restore and an interactive review of what changed.",
+  "folders": ["docs"],
+  "excludeFolders": ["docs/.vitepress"],
+  "excludeFiles": ["testing.md", "roadmap.md", "SPEC.md"],
+  "rules": [
+    "Preview with `kunshi sync --dry-run` before `kunshi sync`. A dry run takes no backup and writes no profile file; on a never-synced profile it can fail because the instruction file does not exist yet.",
+    "Avoid running `kunshi sync` while an agent session is using a profile: a rollback restores whole files, so writes made in between are lost.",
+    "After a sync, run `kunshi review` to answer what is pending. Do not edit generated files or review-rules templates to answer it.",
+    "`kunshi review` needs an interactive terminal: ask the user to run it and do not answer for them. Without a terminal it only lists the questions.",
+    "`kunshi accept --profile NAME` records changes as seen and keeps the user's text, without asking. Removed review-rules parts stay for `review`. Run it only if the user asks.",
+    "To undo, get the backup ID from `kunshi status`, then run `kunshi restore --profile NAME --backup ID`. It puts files back but does not forget answers recorded by `review` or `accept`.",
+    "Editing the config by hand is optional: use `kunshi init` and `kunshi profile add`, `discover`, `rename` or `remove`. Unknown config keys are an error.",
+    "Do not delete backups or the state folder by hand while kunshi is in use; use `kunshi backup prune`, and let the user confirm it. Backups may contain tokens, so never print or share them."
+  ]
+}

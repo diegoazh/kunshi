@@ -1,0 +1,32 @@
+# kunshi
+
+> kunshi is a command-line tool that runs the stock `gentle-ai sync` once for each agent profile (Claude Code, Codex, OpenCode) on one machine. It takes a backup before changes, rolls a failed profile back and offers `restore`. It is an independent community tool, not affiliated with Gentle AI or its maintainers.
+
+When helping someone use kunshi:
+
+- Preview with `kunshi sync --dry-run`, then run `kunshi sync`, ideally while no agent session is using the profiles.
+- If the sync says there are things to review, ask the user to run `kunshi review` in their terminal. Do not answer for them, and do not edit generated files or templates instead.
+- `kunshi accept --profile NAME` records changes as seen and keeps the user's text. Run it only if the user asks.
+- To undo, find the backup ID with `kunshi status`, then run `kunshi restore --profile NAME --backup ID`. Recorded answers are not undone.
+- Writing the config by hand is optional; `kunshi init` and `kunshi profile` manage it.
+- Do not delete backups or the state folder by hand while kunshi is in use. Backups may contain tokens.
+
+## Getting started
+
+- [Introduction](https://raw.githubusercontent.com/diegoazh/kunshi/master/docs/index.md): what kunshi does and who it is for
+- [Install and uninstall](https://raw.githubusercontent.com/diegoazh/kunshi/master/docs/install.md): requirements, packages and removal
+- [Quick start](https://raw.githubusercontent.com/diegoazh/kunshi/master/docs/quick-start.md): create the config, preview, sync and review
+
+## Using it
+
+- [Commands](https://raw.githubusercontent.com/diegoazh/kunshi/master/docs/commands.md): every command, its options and exit codes
+- [Backups and restore](https://raw.githubusercontent.com/diegoazh/kunshi/master/docs/backups-and-restore.md): what is saved, pruning and undoing a sync
+- [FAQ and troubleshooting](https://raw.githubusercontent.com/diegoazh/kunshi/master/docs/faq.md): common messages and what to do
+- [Configuration](https://raw.githubusercontent.com/diegoazh/kunshi/master/docs/configuration.md): config keys and post-sync rules
+
+## Optional
+
+- [How it works](https://raw.githubusercontent.com/diegoazh/kunshi/master/docs/how-it-works.md): the steps of a sync, profile isolation and how answers are recorded
+- [Security](https://raw.githubusercontent.com/diegoazh/kunshi/master/docs/security.md): what you trust, guarantees and known limits
+- [Testing](https://raw.githubusercontent.com/diegoazh/kunshi/master/docs/testing.md): what has and has not been run
+- [Roadmap](https://raw.githubusercontent.com/diegoazh/kunshi/master/docs/roadmap.md): planned work
