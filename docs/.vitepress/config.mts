@@ -10,6 +10,7 @@ export default defineConfig({
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/kunshi/brand/icon.svg' }],
     ['link', { rel: 'icon', href: '/kunshi/brand/favicon.ico', sizes: 'any' }],
     ['link', { rel: 'apple-touch-icon', href: '/kunshi/brand/icon-180.png' }],
+    ['link', { rel: 'describedby', type: 'text/markdown', href: '/kunshi/llms.txt' }],
   ],
   lastUpdated: false,
   themeConfig: {
