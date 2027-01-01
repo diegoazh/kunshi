@@ -363,11 +363,11 @@ func runSync(ctx context.Context, rt Runtime, cfg *config.Config, f cmdFlags, st
 	}
 	// A dry run exists to show what would be done, so it shows every step.
 	if f.dryRun {
-		printReport(stdout, rep, true, true, nil)
+		printReport(stdout, rep, true, true, engine.Found{})
 		return syncExitCode(rep.Results)
 	}
 	found, err := engine.Look(rt.Env, cfg, f.profiles)
-	printReport(stdout, rep, false, f.verbose, found.Items)
+	printReport(stdout, rep, false, f.verbose, found)
 	if err != nil {
 		fmt.Fprintf(stdout, "\nkunshi could not check what there is to review: %v\n", err)
 	}
@@ -388,7 +388,7 @@ func runSync(ctx context.Context, rt Runtime, cfg *config.Config, f cmdFlags, st
 // printReport writes the outcome of a sync: by default one line per profile,
 // what failed and what was done about it, and the optional things to review.
 // The default output leaves out the notices that pending items ask about.
-func printReport(w io.Writer, rep *engine.SyncReport, dryRun, verbose bool, pending []engine.Item) {
+func printReport(w io.Writer, rep *engine.SyncReport, dryRun, verbose bool, found engine.Found) {
 	mode := ""
 	if dryRun {
 		mode = " (dry-run)"
@@ -412,17 +412,19 @@ func printReport(w io.Writer, rep *engine.SyncReport, dryRun, verbose bool, pend
 		fmt.Fprintf(w, "\nsummary: %s\n", strings.Join(summary, ", "))
 	}
 	if !verbose {
-		rep = &engine.SyncReport{Results: unasked(rep.Results, pending)}
+		rep = &engine.SyncReport{Results: unasked(rep.Results, found)}
 	}
 	printNotices(w, rep.Results, verbose)
 }
 
-// unasked returns the results without the notices review will ask about.
-func unasked(results []engine.ProfileResult, pending []engine.Item) []engine.ProfileResult {
+// unasked returns the results without the notices review will ask about, and
+// without those asking for a look at a part it has nothing to ask about.
+func unasked(results []engine.ProfileResult, found engine.Found) []engine.ProfileResult {
 	out := slices.Clone(results)
 	for i, r := range out {
+		checked := !slices.ContainsFunc(found.Problems, func(p engine.Problem) bool { return p.Profile == r.Name })
 		out[i].Notices = slices.DeleteFunc(slices.Clone(r.Notices), func(n agents.Notice) bool {
-			return slices.ContainsFunc(pending, func(it engine.Item) bool {
+			return n.Kind == agents.NoticeSection && checked || slices.ContainsFunc(found.Items, func(it engine.Item) bool {
 				q := it.Question
 				return slices.Contains(it.Profiles, r.Name) && q.Kind == n.Kind && (q.Subject == n.Subject || n.Kind == agents.NoticeText)
 			})
@@ -546,7 +548,7 @@ func printStatusNotes(w io.Writer, rt Runtime, cfg *config.Config, s engine.Prof
 	if s.LastSync == nil {
 		return
 	}
-	rest := unasked([]engine.ProfileResult{{Name: s.Name, Notices: s.LastSync.Notices}}, items)
+	rest := unasked([]engine.ProfileResult{{Name: s.Name, Notices: s.LastSync.Notices}}, found)
 	lines, omitted := groupNotices(rest[0].Notices)
 	for _, l := range lines {
 		fmt.Fprintf(w, "  note: %s\n", l)

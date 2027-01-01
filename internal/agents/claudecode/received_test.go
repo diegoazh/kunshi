@@ -17,8 +17,8 @@ func kinds(qs []agents.Question) (out []string) {
 	return out
 }
 
-// Without what a sync kept, only a backup holding the part in the block the
-// settings name shows that gentle-ai sent it.
+// With no text from gentle-ai and nothing a sync kept, only a backup holding the
+// part in the block the settings name shows that gentle-ai sent it.
 func TestABackupShowsWhatGentleAIOnceSent(t *testing.T) {
 	for doc, asked := range map[string]bool{
 		block(oldRule):                true,
@@ -32,7 +32,8 @@ func TestABackupShowsWhatGentleAIOnceSent(t *testing.T) {
 		if _, err := backup.Create(v.x.state, "personal", time.Unix(0, 0), []backup.Target{{Path: instr}}, "v"); err != nil {
 			t.Fatal(err)
 		}
-		got := v.questions(block(lifecycle))
+		v.sync("no block\n")
+		got := v.questions("no block\n")
 		if len(got) == 0 || (got[0].Kind == agents.NoticeSection) != asked {
 			t.Errorf("%q: %v", doc, kinds(got))
 		}
@@ -63,8 +64,8 @@ func TestTheRulesFileShowsWhatWasCopied(t *testing.T) {
 		rc := v.ctx(block(lifecycle), false)
 		q, err := v.r.Questions(rc)
 		if place == "neither" {
-			if err == nil {
-				t.Errorf("a part never sent: %v", kinds(q))
+			if err != nil || len(q) != 1 || q[0].Kind != agents.NoticeUnknownPart {
+				t.Errorf("a part never sent: %v %v", err, kinds(q))
 			}
 			continue
 		}
@@ -90,5 +91,15 @@ func TestASyncThatCannotKeepTheTextsFails(t *testing.T) {
 				t.Errorf("%s %q: no error", blocked, template)
 			}
 		}
+	}
+}
+
+// An upgrade finds no history, but gentle-ai's text is there and the settings
+// record what the user's wording started from.
+func TestARecordedHashShowsAPartWasSent(t *testing.T) {
+	v := newRv(t, oldRule)
+	q := v.questions(block(lifecycle))
+	if len(q) != 1 || q[0].Kind != agents.NoticeSection || q[0].No == "" || !q[0].Removes {
+		t.Errorf("%+v", q)
 	}
 }

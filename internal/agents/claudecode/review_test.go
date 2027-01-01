@@ -252,10 +252,9 @@ func TestMyVersionThatCannotBeFoundIsNotOverwritten(t *testing.T) {
 
 func TestAMalformedTemplateStopsTheReview(t *testing.T) {
 	for name, content := range map[string]string{
-		"garbled line":    oldRule + "<!-- upstream:Lifecycle\n",
-		"unknown heading": oldRule + "<!-- upstream:Lifecycel -->\n",
-		"not text":        "\xff\xfe\x00",
-		"missing":         "",
+		"garbled line": oldRule + "<!-- upstream:Lifecycle\n",
+		"not text":     "\xff\xfe\x00",
+		"missing":      "",
 	} {
 		v := newRv(t, oldRule)
 		v.sync(block(oldRule, lifecycle))

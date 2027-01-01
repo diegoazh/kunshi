@@ -114,7 +114,7 @@ func TestAChangedRefusedEntryThatCannotBeBackedUpIsOnlyRefused(t *testing.T) {
 	if q.Yes != "" || q.No == "" || !strings.Contains(q.Text, "It cannot be backed up") {
 		t.Errorf("%+v", q)
 	}
-	if _, err := Apply(x.env, cfg, nil, []Answer{{Item{[]string{"personal"}, q}, agents.ChoiceNo}}); err != nil {
+	if _, err := Apply(x.env, cfg, nil, []Answer{{Item{Profiles: []string{"personal"}, Question: q}, agents.ChoiceNo}}); err != nil {
 		t.Fatal(err)
 	}
 }

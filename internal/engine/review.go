@@ -31,6 +31,9 @@ import (
 type Item struct {
 	Profiles []string
 	Question agents.Question
+	// Why says why the answer about it was not applied, when it was not
+	// because the question changed.
+	Why string
 }
 
 // Answer is the user's choice about an item.
@@ -86,6 +89,10 @@ func Look(env Env, cfg *config.Config, names []string) (found Found, err error) 
 			found.Problems = append(found.Problems, Problem{p.Name, err})
 			continue
 		}
+		if questions, err = unknownParts(env, cfg, p, questions, &found); err != nil {
+			found.Problems = append(found.Problems, Problem{p.Name, err})
+			continue
+		}
 		for _, q := range questions {
 			if q.Kind == agents.NoticeNote {
 				found.Notes = append(found.Notes, fmt.Sprintf("profile %q: %s", p.Name, q.Text))
@@ -107,25 +114,25 @@ func Look(env Env, cfg *config.Config, names []string) (found Found, err error) 
 	return found, nil
 }
 
-// shared warns that a removal rewrites a file other profiles use, and does not
-// offer it while one of them still gets the part.
-func shared(env Env, cfg *config.Config, it *Item) {
-	p, err := findProfile(cfg, it.Profiles[0])
-	if err != nil {
-		return
+// sharedFile is the file of the profile that others may use too, if any.
+func sharedFile(p config.Profile) (agents.Sharer, string) {
+	r, ok := p.Rules.(agents.Sharer)
+	if !ok {
+		return nil, ""
 	}
-	own, ok := p.Rules.(agents.Sharer)
-	if !ok || own.SharedFile() == "" {
-		return
-	}
-	var users, still []string
+	return r, r.SharedFile()
+}
+
+// sharers names the profiles that use file, and those of them, other than the
+// ones in except, that gentle-ai still sends the part.
+func sharers(env Env, cfg *config.Config, file, part string, except []string) (users, still []string) {
 	for _, other := range cfg.Profiles {
-		r, ok := other.Rules.(agents.Sharer)
-		if !ok || r.SharedFile() == "" || !fsutil.SamePath(r.SharedFile(), own.SharedFile()) {
+		r, its := sharedFile(other)
+		if its == "" || !fsutil.SamePath(its, file) {
 			continue
 		}
 		users = append(users, strconv.Quote(other.Name))
-		if slices.Contains(it.Profiles, other.Name) {
+		if slices.Contains(except, other.Name) {
 			continue
 		}
 		pa := env.pathsOf(other)
@@ -135,13 +142,42 @@ func shared(env Env, cfg *config.Config, it *Item) {
 		rc, err := reviewCtx(env, other, pa)
 		receives := false
 		if err == nil {
-			receives, err = r.Receives(rc, it.Question.Subject)
+			receives, err = r.Receives(rc, part)
 		}
 		// Not knowing counts as still getting it.
 		if receives || err != nil {
 			still = append(still, strconv.Quote(other.Name))
 		}
 	}
+	return users, still
+}
+
+// unknownParts takes out the parts a file asks for that gentle-ai does not send
+// this profile. One that another user of the file gets is only worth a note;
+// any other is a mistake in the file.
+func unknownParts(env Env, cfg *config.Config, p config.Profile, questions []agents.Question, found *Found) (out []agents.Question, err error) {
+	for _, q := range questions {
+		if q.Kind != agents.NoticeUnknownPart {
+			out = append(out, q)
+			continue
+		}
+		_, file := sharedFile(p)
+		_, still := sharers(env, cfg, file, q.Subject, []string{p.Name})
+		if len(still) == 0 {
+			return nil, &agents.InputError{File: file, Problem: fmt.Sprintf("it asks for a part called %q, and gentle-ai has no part with that name", q.Subject)}
+		}
+		found.Notes = append(found.Notes, fmt.Sprintf("profile %q: gentle-ai does not send it the part %q, which your file of review rules asks for. %s gets it and uses the same file, so there is nothing to fix; the review rules of %q are left as they are.", p.Name, q.Subject, strings.Join(still, " and "), p.Name))
+	}
+	return out, nil
+}
+
+// shared warns that a removal rewrites a file other profiles use, and does not
+// offer it while one of them still gets the part.
+func shared(env Env, cfg *config.Config, it *Item) {
+	// The names come from the config; one that did not would share nothing.
+	p, _ := findProfile(cfg, it.Profiles[0])
+	_, file := sharedFile(p)
+	users, still := sharers(env, cfg, file, it.Question.Subject, it.Profiles)
 	if len(users) < 2 {
 		return
 	}
@@ -383,7 +419,7 @@ func stage(env Env, cfg *config.Config, names []string, answers []Answer) (*plan
 	pl := &plan{staged: map[string][]byte{}, decisions: map[string]*config.Decision{},
 		text: map[string][]string{}, kept: map[string][]string{}, refused: map[string][]string{}, remove: map[string][]string{}}
 	var skipped []Item
-	answered := map[string]bool{}
+	var chosen []Answer // about the items as they are now
 	for _, a := range answers {
 		if a.Choice == agents.ChoiceLater {
 			continue
@@ -397,8 +433,14 @@ func stage(env Env, cfg *config.Config, names []string, answers []Answer) (*plan
 			skipped = append(skipped, a.Item)
 			continue
 		}
-		for _, name := range items[i].Profiles {
-			if err := pl.add(env, cfg, name, items[i].Question, a.Choice); err != nil {
+		chosen = append(chosen, Answer{items[i], a.Choice})
+	}
+	chosen, clashed := apart(cfg, chosen)
+	skipped = append(skipped, clashed...)
+	answered := map[string]bool{}
+	for _, a := range chosen {
+		for _, name := range a.Item.Profiles {
+			if err := pl.add(env, cfg, name, a.Item.Question, a.Choice); err != nil {
 				var bad *agents.InputError
 				if errors.As(err, &bad) {
 					return nil, nil, err
@@ -419,6 +461,58 @@ func stage(env Env, cfg *config.Config, names []string, answers []Answer) (*plan
 		}
 	}
 	return pl, skipped, nil
+}
+
+// apart splits off the answers that cannot be in a shared file together with
+// another one about the same part. What leaves text as it is wins over what
+// changes it, and that over what removes it; between two texts, the first.
+func apart(cfg *config.Config, answers []Answer) (apply []Answer, refused []Item) {
+	// place is where an answer writes: "" when in no file others use.
+	place := func(a Answer) string {
+		q := a.Item.Question
+		native := q.Kind == agents.NoticeSection || q.Kind == agents.NoticeRemoved || q.Kind == agents.NoticeHeading
+		// A part that is in no file of the user's only stops being tracked.
+		untracked := q.Kind == agents.NoticeSection && q.No == "" && len(q.Diff) == 0
+		if !native || untracked {
+			return ""
+		}
+		p, _ := findProfile(cfg, a.Item.Profiles[0])
+		_, file := sharedFile(p)
+		return file + "\x00" + q.Subject
+	}
+	strength := func(a Answer) int {
+		switch {
+		case a.Choice == agents.ChoiceNo:
+			return 0
+		case a.Item.Question.Removes:
+			return 2
+		}
+		return 1
+	}
+	first := map[string]Answer{}
+	for _, a := range answers {
+		if key := place(a); key != "" {
+			if won, ok := first[key]; !ok || strength(a) < strength(won) {
+				first[key] = a
+			}
+		}
+	}
+	for _, a := range answers {
+		won, ok := first[place(a)]
+		// Removing twice, adding a part twice and recording without writing
+		// agree with each other; two texts for one place do not.
+		kind := a.Item.Question.Kind
+		agree := !ok || slices.Equal(won.Item.Profiles, a.Item.Profiles) && won.Item.Question.State == a.Item.Question.State ||
+			strength(a) == strength(won) && (strength(a) == 2 || strength(a) == 0 && kind != agents.NoticeRemoved || strength(a) == 1 && kind == agents.NoticeHeading)
+		if agree {
+			apply = append(apply, a)
+			continue
+		}
+		it := a.Item
+		it.Why = fmt.Sprintf("the answer for %s about this part was applied instead: both use the same file with your wording, and it cannot hold both answers", strings.Join(won.Item.Profiles, ", "))
+		refused = append(refused, it)
+	}
+	return apply, refused
 }
 
 func (pl *plan) add(env Env, cfg *config.Config, name string, q agents.Question, choice agents.Choice) error {

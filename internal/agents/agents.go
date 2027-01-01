@@ -174,7 +174,10 @@ const (
 	// NoticeRemoved is a copied part gentle-ai no longer has.
 	NoticeRemoved = "native_review_removed"
 	// NoticeNote is something review says and asks nothing about.
-	NoticeNote        = "note"
+	NoticeNote = "note"
+	// NoticeUnknownPart is a part a file asks for that gentle-ai never sent
+	// this profile. It is a mistake unless another profile gets it from there.
+	NoticeUnknownPart = "unknown_part"
 	NoticeNewEntry    = "new_entry"
 	NoticeNotBackedUp = "not_backed_up"
 	NoticeLinked      = "linked"

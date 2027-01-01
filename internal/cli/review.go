@@ -383,14 +383,27 @@ func runReview(ctx context.Context, rt Runtime, cfg *config.Config, f cmdFlags, 
 	for _, b := range res.Backups {
 		fmt.Fprintf(stdout, "Backup: %s\n", b)
 	}
-	if len(res.Skipped) > 0 {
-		fmt.Fprintln(stdout, "Not applied, because it changed while you were answering (run kunshi review again):")
-		for _, it := range res.Skipped {
-			fmt.Fprintf(stdout, "  %s: %s\n", strings.Join(it.Profiles, ", "), it.Question.Text)
-		}
-	}
+	printNotApplied(stdout, res.Skipped)
 	fmt.Fprintln(stdout, "Done.")
 	return code
+}
+
+// printNotApplied lists the answers that were left out, and why.
+func printNotApplied(w io.Writer, items []engine.Item) {
+	var changed []engine.Item
+	for _, it := range items {
+		if it.Why == "" {
+			changed = append(changed, it)
+			continue
+		}
+		fmt.Fprintf(w, "Not applied, %s: %s\n  Because %s.\n", strings.Join(it.Profiles, ", "), it.Question.Text, it.Why)
+	}
+	if len(changed) > 0 {
+		fmt.Fprintln(w, "Not applied, because it changed while you were answering (run kunshi review again):")
+		for _, it := range changed {
+			fmt.Fprintf(w, "  %s: %s\n", strings.Join(it.Profiles, ", "), it.Question.Text)
+		}
+	}
 }
 
 // askAll asks every item; ok is false when the user quits.

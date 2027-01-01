@@ -326,18 +326,24 @@ func (r *rules) Questions(rc agents.RuleCtx) ([]agents.Question, error) {
 		return nil, err
 	}
 	removed, unknown := v.removedCopies()
-	// With no text at all from gentle-ai, a copy line says nothing about itself.
-	if len(unknown) > 0 && v.up != "" {
-		return nil, &agents.InputError{File: v.nr.Template, Problem: fmt.Sprintf("it asks for a part called %q, and gentle-ai has no part with that name", unknown[0])}
-	}
 	var out []agents.Question
 	note := func(subject, text string) {
 		out = append(out, agents.Question{Kind: agents.NoticeNote, Subject: subject, Text: text})
 	}
-	never := unknown
+	var never []string
+	// With no text at all from gentle-ai, a copy line says nothing about itself.
+	if v.up == "" {
+		never = unknown
+	} else {
+		for _, h := range unknown {
+			out = append(out, agents.Question{Kind: agents.NoticeUnknownPart, Subject: h})
+		}
+	}
 	for _, c := range v.changes() {
-		// Removing what was never there is nothing to ask about.
-		if c.gone && !received(v.rc, v.nr, c.a.Heading, c.a.UpstreamSHA256) {
+		// Removing what was never there is nothing to ask about. With text from
+		// gentle-ai under the name the settings give, the recorded hash shows the
+		// user's wording started from it.
+		if c.gone && v.up == "" && !received(v.rc, v.nr, c.a.Heading, c.a.UpstreamSHA256) {
 			never = append(never, c.a.Heading)
 			continue
 		}
@@ -393,12 +399,8 @@ func (r *rules) Questions(rc agents.RuleCtx) ([]agents.Question, error) {
 		}
 		out = append(out, q)
 	}
-	if len(never) > 0 && v.up == "" {
-		note("", fmt.Sprintf("gentle-ai has not sent it any of the review rules your file is built from, so there is nothing to compare with. kunshi looks for them in CLAUDE.md, in the section called %q.", v.nr.SourceBlock))
-	} else {
-		for _, h := range never {
-			note(h, fmt.Sprintf("your settings keep track of a part called %q, and gentle-ai has never sent it one by that name.", h))
-		}
+	if len(never) > 0 {
+		note("", fmt.Sprintf("there are no review rules from gentle-ai to compare your file with. kunshi looks for them in CLAUDE.md, in the section called %q.", v.nr.SourceBlock))
 	}
 	names, texts, errs := v.newParts()
 	for _, h := range names {

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/diegoazh/kunshi/internal/agents"
+	"github.com/diegoazh/kunshi/internal/engine"
 	"github.com/diegoazh/kunshi/internal/fsutil"
 )
 
@@ -83,5 +85,43 @@ func TestProfileCommandsWaitForAReviewThatCannotBeFinished(t *testing.T) {
 	code, out, errw := x.run("profile", "rename", "--config", x.cfg, "personal", "home")
 	if code != 1 || x.config() != before || !strings.Contains(out, "your settings have a problem") || !strings.Contains(errw, "has to be finished first") {
 		t.Errorf("%d %s %s", code, out, errw)
+	}
+}
+
+// Sync does not ask for a look at what review has nothing to ask about.
+func TestSyncDoesNotAskForALookAtNothing(t *testing.T) {
+	x := newFx(t)
+	tpl := x.dir + "/tpl.md"
+	os.WriteFile(tpl, []byte("## Rule\n\nmy words\n"), 0o644)
+	os.WriteFile(x.dir+"/claude.md", []byte(claudeMD+"<!-- gentle-ai:orchestrator -->\n## Rule\n\ntheirs\n<!-- /gentle-ai:orchestrator -->\n"), 0o644)
+	os.WriteFile(x.cfg, []byte(strings.Replace(x.config(), "drop_blocks: [gentle-ai:persona]", "drop_blocks: [gentle-ai:persona, gentle-ai:orchestrator]", 1)+"      native_review:\n        target: '"+x.dir+"/out.md'\n        template: '"+tpl+"'\n        source_block: gentle-ai:mistyped\n"+
+		"        adapted_sections:\n          - {heading: Rule, upstream_sha256: "+strings.Repeat("0", 64)+"}\n"), 0o644)
+	for range 2 {
+		_, out, errw := x.run("sync", "--config", x.cfg)
+		if strings.Contains(out, "need") || strings.Contains(out, "to review") {
+			t.Errorf("%s%s", out, errw)
+		}
+	}
+	if _, out, _ := x.run("status", "--config", x.cfg); strings.Contains(out, "a look") {
+		t.Error(out)
+	}
+}
+
+// An answer left out for another is said with its reason, apart from those that
+// changed meanwhile.
+func TestNotAppliedAnswersSayWhy(t *testing.T) {
+	var out strings.Builder
+	printNotApplied(&out, []engine.Item{
+		{Profiles: []string{"work"}, Question: agents.Question{Text: "first"}, Why: "another answer was applied"},
+		{Profiles: []string{"personal"}, Question: agents.Question{Text: "second"}},
+	})
+	for _, w := range []string{"Not applied, work: first\n  Because another answer was applied.", "changed while you were answering", "personal: second"} {
+		if !strings.Contains(out.String(), w) {
+			t.Errorf("lacks %q:\n%s", w, out.String())
+		}
+	}
+	out.Reset()
+	if printNotApplied(&out, nil); out.Len() != 0 {
+		t.Error(out.String())
 	}
 }
